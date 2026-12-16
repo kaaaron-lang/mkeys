@@ -37,9 +37,9 @@ NSColor *FxBadgeColor(int L) {
 }
 
 static float Hs(int a, int b) { uint32_t h = (uint32_t)a * 374761393u + (uint32_t)b * 668265263u + 1013904223u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xffff) / 65535.f; }
-static float EO(float x) { x = Cl(x); return 1 - (1 - x) * (1 - x) * (1 - x); }
-static float EI(float x) { x = Cl(x); return x * x * x; }
-static float EIO(float x) { x = Cl(x); return x < .5f ? 4 * x * x * x : 1 - powf(-2 * x + 2, 3) / 2; }
+static float EaseO(float x) { x = Cl(x); return 1 - (1 - x) * (1 - x) * (1 - x); }
+static float EaseI(float x) { x = Cl(x); return x * x * x; }
+static float EaseIO(float x) { x = Cl(x); return x < .5f ? 4 * x * x * x : 1 - powf(-2 * x + 2, 3) / 2; }
 static float EOBack(float x) { x = Cl(x); const float c1 = 1.70158f, c3 = c1 + 1; return 1 + c3 * powf(x - 1, 3) + c1 * powf(x - 1, 2); }
 static float Bounce(float x) {
     x = Cl(x); const float n = 7.5625f, d = 2.75f;
@@ -67,7 +67,7 @@ static BOOL texOk(void) {
         CGImageRef im = CGImageCreateWithPNGDataProvider(dp, NULL, false, kCGRenderingIntentDefault); CGDataProviderRelease(dp); if (!im) return NO;
         int S = (int)CGImageGetWidth(im), Hh = (int)CGImageGetHeight(im); if (S < 4 || Hh != S) { CGImageRelease(im); return NO; }
         uint8_t *px = calloc((size_t)S * S, 4);
-        CGContextRef c = CGBitmapContextCreate(px, S, S, 8, S * 4, RGBS(), kCGImageAlphaPremultipliedLast);
+        CGContextRef c = CGBitmapContextCreate(px, S, S, 8, S * 4, RGBS(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
         CGContextDrawImage(c, CGRectMake(0, 0, S, S), im); CGContextRelease(c); CGImageRelease(im);
         float *l = malloc(sizeof(float) * S * S); for (int k = 0; k < S * S; k++) l[k] = px[k * 4] / 255.f;     // red channel = strength
         free(px); gLum[i] = l; gSide[i] = S;
@@ -166,7 +166,7 @@ static void glowPut(Glow *G, CGContextRef ctx) {
             o[0] = br; o[1] = bg; o[2] = bb; o[3] = al;
         }
     }
-    CGContextRef bc = CGBitmapContextCreate(G->px, w, h, 8, w * 4, RGBS(), kCGImageAlphaPremultipliedLast); if (!bc) return;
+    CGContextRef bc = CGBitmapContextCreate(G->px, w, h, 8, w * 4, RGBS(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast); if (!bc) return;
     CGImageRef im = CGBitmapContextCreateImage(bc); CGContextRelease(bc); if (!im) return;
     CGContextSaveGState(ctx); CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
     drawImg(ctx, im, CGRectMake(G->X0 + G->mx0 / G->sc, G->Y0 + G->my0 / G->sc, w / G->sc, h / G->sc));
@@ -637,7 +637,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
     if (!tlc || pw > tlcapW || ph > tlcapH || fabs(tsc - sc) > .01) {
         if (tlc) CGContextRelease(tlc); free(tlpx);
         tlcapW = pw + 32; tlcapH = ph + 8; tlpx = calloc((size_t)tlcapW * tlcapH, 4);
-        tlc = CGBitmapContextCreate(tlpx, tlcapW, tlcapH, 8, tlcapW * 4, RGBS(), kCGImageAlphaPremultipliedLast);
+        tlc = CGBitmapContextCreate(tlpx, tlcapW, tlcapH, 8, tlcapW * 4, RGBS(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     }
     tsc = sc; tpw = pw; tph = ph;
     memset(tlpx, 0, (size_t)tlcapW * tlcapH * 4);
@@ -675,7 +675,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
         const uint8_t *s = tlpx + ((size_t)yy * tlcapW + xx) * 4; uint8_t *o = p + ((size_t)yy * tpw + xx) * 4;
         o[0] = red ? (uint8_t)(s[0] * .8f) : 0; o[1] = red ? 0 : (uint8_t)(s[1] * .8f); o[2] = red ? 0 : (uint8_t)(s[2] * .8f); o[3] = (uint8_t)(s[3] * .8f);
     }
-    CGContextRef bc = CGBitmapContextCreate(p, tpw, tph, 8, tpw * 4, RGBS(), kCGImageAlphaPremultipliedLast);
+    CGContextRef bc = CGBitmapContextCreate(p, tpw, tph, 8, tpw * 4, RGBS(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGImageRef im = bc ? CGBitmapContextCreateImage(bc) : NULL; if (bc) CGContextRelease(bc); free(p); return im;
 }
 
@@ -704,7 +704,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
         }
         case 2: {   // explode
             float ph = fmodf(T, 5.5f); if (ph > 1.75f) { [self whole]; return; }
-            float e = ph < .35f ? EO(ph / .35f) : ph < .75f ? 1 : 1 - EOBack((ph - .75f) / .8f);
+            float e = ph < .35f ? EaseO(ph / .35f) : ph < .75f ? 1 : 1 - EOBack((ph - .75f) / .8f);
             float drift = ph >= .35f && ph < .75f ? (ph - .35f) * .25f : 0;
             for (int i = 0; i < n; i++) {
                 float an = Hs(i, 2) * 6.283f, d = (18 + 22 * Hs(i, 3)) * u * (1 + drift), sp = (Hs(i, 4) * 2 - 1) * 260;
@@ -718,9 +718,9 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
             float ph = fmodf(T, 6); if (ph > 1.75f) { [self whole]; return; }
             float e, spin;
             if (ph < .12f) { e = .03f * sinf(ph * 90); spin = 0; }
-            else if (ph < .55f) { e = EO((ph - .12f) / .43f); spin = e; }
+            else if (ph < .55f) { e = EaseO((ph - .12f) / .43f); spin = e; }
             else if (ph < .95f) { e = 1 + .06f * sinf((ph - .55f) * 8); spin = 1 + (ph - .55f) * .4f; }
-            else { float z = EIO((ph - .95f) / .65f); e = 1.06f * (1 - z); spin = 1.16f * (1 - z); }
+            else { float z = EaseIO((ph - .95f) / .65f); e = 1.06f * (1 - z); spin = 1.16f * (1 - z); }
             float ya = top - mid - 3 * u, yb = bot - mid + 4 * u;
             for (int i = 0; i < n; i++) {
                 float l = s0[i] - u, r = s1[i] + u; if (r - l < 2) continue; float lc = (s0[i] + s1[i]) / 2;
@@ -810,7 +810,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
             for (int i = 0; i < n; i++) {
                 ord[i] = i; float q = Cl((ph - i * .07f) / 2.4f), hx = x + (s0[i] + s1[i]) / 2;
                 float env = MIN(1, MIN(q / .2f, (1 - q) / .2f)); env = env * env * (3 - 2 * env);
-                float th0 = acosf(MAX(-1, MIN(1, (hx - cx) / rx))), th = th0 - 6.283f * EIO(q);
+                float th0 = acosf(MAX(-1, MIN(1, (hx - cx) / rx))), th = th0 - 6.283f * EaseIO(q);
                 float ex = cx + cosf(th) * rx, ey = mid + sinf(th) * ry;
                 ax[i] = (ex - hx) * env; ay[i] = (ey - mid) * env; dep[i] = sinf(th) * env;
                 scl[i] = 1 + .3f * dep[i]; al[i] = 1 - .45f * MAX(0, -dep[i]); ro[i] = cosf(th) * 18 * env;
@@ -829,10 +829,10 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
                 float q = (ph - i * .05f) / 2.6f, hx = x + (s0[i] + s1[i]) / 2;
                 if (q <= 0 || q >= 1) { [self letter:i u:u dx:0 dy:0 rot:0 sx:1 sy:1 a:1 py:mid]; continue; }
                 if (q < .55f) {
-                    float sp = EIO(q / .55f), r0 = hx - cx, th = (r0 < 0 ? 3.1416f : 0) + sp * 6.283f * 2.5f, rr = fabsf(r0) * (1 - sp) + 6 * u * sp;
+                    float sp = EaseIO(q / .55f), r0 = hx - cx, th = (r0 < 0 ? 3.1416f : 0) + sp * 6.283f * 2.5f, rr = fabsf(r0) * (1 - sp) + 6 * u * sp;
                     float px = cx + cosf(th) * rr, py = mid + sinf(th) * rr * .3f - powf(sp, 1.3f) * 36 * u;
                     [self letter:i u:u dx:px - hx dy:py - mid rot:sp * 540 sx:1 - .5f * sp sy:1 - .5f * sp a:1 - .4f * sp py:mid];
-                } else { float z = (q - .55f) / .45f, s2 = .5f + .5f * EO(z); [self letter:i u:u dx:0 dy:-(1 - Bounce(z)) * 40 * u rot:0 sx:s2 sy:s2 a:.6f + .4f * MIN(1, z * 3) py:mid]; }
+                } else { float z = (q - .55f) / .45f, s2 = .5f + .5f * EaseO(z); [self letter:i u:u dx:0 dy:-(1 - Bounce(z)) * 40 * u rot:0 sx:s2 sy:s2 a:.6f + .4f * MIN(1, z * 3) py:mid]; }
             }
             return;
         }
@@ -847,7 +847,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
             return;
         }
         case 10: {  // melt
-            float ph = fmodf(T, 6.5f), e = ph < 2.2f ? EI(ph / 2.2f) : ph < 2.8f ? 1 : ph < 3.6f ? 1 - EOBack((ph - 2.8f) / .8f) : 0;
+            float ph = fmodf(T, 6.5f), e = ph < 2.2f ? EaseI(ph / 2.2f) : ph < 2.8f ? 1 : ph < 3.6f ? 1 - EOBack((ph - 2.8f) / .8f) : 0;
             if (fabsf(e) <= .001f) { [self whole]; return; }
             int cw = MAX(2, (int)lround(2 * sc));
             for (int xx = 0; xx < tpw; xx += cw) {
@@ -868,7 +868,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
                 stamp(&front, SPARK1, cr, cg, cb, .8f, bx, by, 16 * u, 16 * u, T * 300, 1);
                 return;
             }
-            float e = ph < .45f ? EO((ph - .2f) / .25f) : ph < 1.15f ? 1 + .05f * sinf((ph - .45f) * 9) : 1 - EI((ph - 1.15f) / .25f);
+            float e = ph < .45f ? EaseO((ph - .2f) / .25f) : ph < 1.15f ? 1 + .05f * sinf((ph - .45f) * 9) : 1 - EaseI((ph - 1.15f) / .25f);
             if (ph >= 1.4f) e = 0;
             float L = tw + 200 * u, gap = 5 * u * e, slide = 9 * u * e;
             for (int half = 0; half < 2; half++) {
