@@ -189,7 +189,23 @@ static void lineSolid(CGContextRef c, CTLineRef l, CGFloat x, CGFloat base, C3 c
     CGColorRef cc = cg3(col, a); CGContextSetFillColorWithColor(c, cc); CGColorRelease(cc);
     CGContextSetTextDrawingMode(c, kCGTextFill); showLine(c, l, x, base);
 }
-static void lineClip(CGContextRef c, CTLineRef l, CGFloat x, CGFloat base) { CGContextSetTextDrawingMode(c, kCGTextClip); showLine(c, l, x, base); CGContextSetTextDrawingMode(c, kCGTextFill); }
+/* clip to the outlines of the glyphs (text clip mode does not reach CTLineDraw) */
+static void lineClip(CGContextRef c, CTLineRef l, CGFloat x, CGFloat base) {
+    CGMutablePathRef p = CGPathCreateMutable(); CFArrayRef runs = CTLineGetGlyphRuns(l);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
+        CTRunRef run = CFArrayGetValueAtIndex(runs, r); CTFontRef font = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName); CFIndex n = CTRunGetGlyphCount(run);
+        if (!font || n <= 0) continue;
+        CGGlyph *gl = malloc(sizeof(CGGlyph) * n); CGPoint *ps = malloc(sizeof(CGPoint) * n);
+        CTRunGetGlyphs(run, CFRangeMake(0, 0), gl); CTRunGetPositions(run, CFRangeMake(0, 0), ps);
+        for (CFIndex i = 0; i < n; i++) {
+            CGPathRef gp = CTFontCreatePathForGlyph(font, gl[i], NULL); if (!gp) continue;
+            CGAffineTransform t = CGAffineTransformMake(1, 0, 0, -1, x + ps[i].x, base - ps[i].y); CGPathAddPath(p, &t, gp); CGPathRelease(gp);
+        }
+        free(gl); free(ps);
+    }
+    if (CGPathIsEmpty(p)) CGPathAddRect(p, NULL, CGRectZero);
+    CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p);
+}
 static NSString *fitStr(NSString *s, NSFont *f, CGFloat w) {
     CTLineRef l = mkLine(s, f); CGFloat lw = lineW(l); CFRelease(l); if (lw <= w) return s;
     for (NSInteger n = (NSInteger)s.length - 1; n > 0; n--) {
@@ -296,6 +312,7 @@ static C3 Rgb(int r, int g, int b) { return rgb3(r, g, b); }
 
 - (void)fill:(CGContextRef)g line:(CTLineRef)line tier:(int)tier k:(float)k online:(BOOL)online x:(float)x base:(float)bl top:(float)top bot:(float)bot tw:(float)tw t:(float)t c:(C3)c {
     if (tier == 0) { lineSolid(g, line, x, bl, online ? FG : MIDC, 1); return; }
+    lineSolid(g, line, x, bl, tier == 11 ? hue3(t * 120, .4f, 1) : tier == 1 ? Rgb(225, 229, 237) : mix3(WHITE, c, .45f), 1);
     CGContextSaveGState(g); lineClip(g, line, x, bl);
     if (tier == 11) {      // every colour, running across
         NSMutableArray *cols = [NSMutableArray array]; CGFloat loc[6];
