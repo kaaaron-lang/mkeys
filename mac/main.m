@@ -617,14 +617,14 @@ static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test bui
 - (void)fit { NSRect f = self.frame; f.size.height = MAX(self.enclosingScrollView.contentSize.height, 12 + 72.0 * MAX(1, gDevices.count)); f.size.width = self.enclosingScrollView.contentSize.width; self.frame = f; self.needsDisplay = YES; }
 - (void)drawRect:(NSRect)dirty {
     [rgb(0x111111) set]; NSRectFill(self.bounds);
+    for (NSString *k in self.fx.allKeys) if (!gDevices[k]) [self.fx removeObjectForKey:k];       // forgotten keyboards
     NSArray<Device *> *ds = [self ranked]; CGFloat W = self.bounds.size.width, R = W - 24;
     NSColor *fg = rgb(0xF2F2F2), *mid = rgb(0xA8A8A8), *dim = rgb(0x777777), *acc = rgb(0xFF6A00);
-    if (!ds.count) { txt(@"No keyboards yet — type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
+    if (!ds.count) { self.moving = NO; txt(@"No keyboards yet — type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
     NSDate *now = NSDate.date; int today = dayNum(now), d30 = dayNum([now dateByAddingTimeInterval:-29 * 86400]);
     long long top = MAX(1, [self val:ds[0]]); int i = 0;
     static double t0; if (!t0) t0 = CACurrentMediaTime();
     double ft = gFxClock >= 0 ? gFxClock : CACurrentMediaTime() - t0, dt = MIN(.05, MAX(0, ft - self.lastT)); self.lastT = ft; BOOL mv = NO;
-    for (NSString *k in self.fx.allKeys) if (!gDevices[k]) [self.fx removeObjectForKey:k];       // forgotten keyboards
     NSFont *nameF = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], *badgeF = [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
     for (Device *d in ds) {
         CGFloat y = 8 + 72.0 * i; i++; BOOL on = d.online || d.viaOnline; long long v = [self val:d];
