@@ -1,0 +1,29 @@
+name: build
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      HAS_SIGN: ${{ secrets.SIGN_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: signing identity
+        if: env.HAS_SIGN == 'true'
+        env:
+          P12: ${{ secrets.SIGN_P12 }}
+          PW: ${{ secrets.SIGN_PW }}
+        run: |
+          KC=$RUNNER_TEMP/sign.keychain-db; KP=$(uuidgen)
+          echo "$P12" | base64 -D > $RUNNER_TEMP/s.p12
+          security create-keychain -p "$KP" $KC; security set-keychain-settings -lut 3600 $KC; security unlock-keychain -p "$KP" $KC
+          security import $RUNNER_TEMP/s.p12 -k $KC -P "$PW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" $KC >/dev/null
+          security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
+          rm $RUNNER_TEMP/s.p12
+          echo "SIGN_ID=Mkeys Signing" >> $GITHUB_ENV
+        # fork builds have no secrets and fall back to ad hoc signing
+      - run: bash mac/build.sh
+      - run: codesign --verify --deep --strict mac/Mkeys.app
+      - uses: actions/upload-artifact@v4
+        with: { name: Mkeys-mac, path: mac/Mkeys.dmg }
