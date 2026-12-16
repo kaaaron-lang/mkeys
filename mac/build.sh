@@ -6,11 +6,12 @@ cd "$(dirname "$0")"
 APP="Mkeys.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 clang ${MKEYS_DEFS:-} -fobjc-arc -O2 -Wall -mmacosx-version-min=11.0 -arch arm64 -arch x86_64 \
-  -framework Cocoa -framework IOKit -framework Carbon -framework ServiceManagement -lz \
-  main.m -o "$APP/Contents/MacOS/Mkeys"
+  -framework Cocoa -framework IOKit -framework Carbon -framework ServiceManagement -framework QuartzCore -framework CoreText -lz \
+  main.m Fx.m -o "$APP/Contents/MacOS/Mkeys"
 strip -x "$APP/Contents/MacOS/Mkeys"
 cp Info.plist "$APP/Contents/Info.plist"
 cp ../data/words.gz ../data/syl.txt "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/fx"; cp fx/*.png fx/LICENSE*.txt "$APP/Contents/Resources/fx/"
 # icon
 I=build-icon.iconset; rm -rf "$I"; mkdir "$I"
 for n in 16 32 128 256 512; do sips -z $n $n icon-1024.png --out "$I/icon_${n}x${n}.png" >/dev/null; sips -z $((n*2)) $((n*2)) icon-1024.png --out "$I/icon_${n}x${n}@2x.png" >/dev/null; done

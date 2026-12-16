@@ -21,6 +21,8 @@
 #import <signal.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <QuartzCore/QuartzCore.h>
+#import "Fx.h"
 
 static void logLine(NSString *t); static void onException(NSException *e);
 
@@ -588,11 +590,24 @@ static void txt(NSString *s, CGFloat x, CGFloat y, CGFloat w, NSFont *f, NSColor
 }
 static NSString *numS(long long n) { return [NSNumberFormatter localizedStringFromNumber:@(n) numberStyle:NSNumberFormatterDecimalStyle]; }
 /* Ranking view, custom-drawn to match the Windows app. */
+static BOOL gFxOn = YES;                                              // level effects on names (setting "fx")
+static double gFxClock = -1;                                          // fixed time for frame captures
+static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test build: a movement per keyboard
 @interface StatsView : NSView
 @property int mode;          // 0 time connected, 1 keys 30 days, 2 keys all time
+@property NSMutableDictionary<NSString *, NameFx *> *fx; @property double lastT; @property BOOL moving; @property NSTimer *anim;
 @end
 @implementation StatsView
 - (BOOL)isFlipped { return YES; }
+- (instancetype)initWithFrame:(NSRect)r {
+    if ((self = [super initWithFrame:r])) {
+        _fx = [NSMutableDictionary dictionary];
+        __weak StatsView *me = self;
+        _anim = [NSTimer timerWithTimeInterval:1 / 30.0 repeats:YES block:^(NSTimer *t) { StatsView *v = me; if (!v) { [t invalidate]; return; } if (v.moving && v.window.visible && !v.window.miniaturized && gFxClock < 0) v.needsDisplay = YES; }];
+        [NSRunLoop.mainRunLoop addTimer:_anim forMode:NSRunLoopCommonModes];
+    }
+    return self;
+}
 - (long long)val:(Device *)d { NSDate *now = NSDate.date; return self.mode == 0 ? d.up : [d sumFrom:self.mode == 1 ? dayNum([now dateByAddingTimeInterval:-29 * 86400]) : 0]; }
 - (NSArray<Device *> *)ranked {
     return [gDevices.allValues sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) {
@@ -607,18 +622,31 @@ static NSString *numS(long long n) { return [NSNumberFormatter localizedStringFr
     if (!ds.count) { txt(@"No keyboards yet — type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
     NSDate *now = NSDate.date; int today = dayNum(now), d30 = dayNum([now dateByAddingTimeInterval:-29 * 86400]);
     long long top = MAX(1, [self val:ds[0]]); int i = 0;
+    static double t0; if (!t0) t0 = CACurrentMediaTime();
+    double ft = gFxClock >= 0 ? gFxClock : CACurrentMediaTime() - t0, dt = MIN(.05, MAX(0, ft - self.lastT)); self.lastT = ft; BOOL mv = NO;
+    for (NSString *k in self.fx.allKeys) if (!gDevices[k]) [self.fx removeObjectForKey:k];       // forgotten keyboards
+    NSFont *nameF = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], *badgeF = [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
     for (Device *d in ds) {
         CGFloat y = 8 + 72.0 * i; i++; BOOL on = d.online || d.viaOnline; long long v = [self val:d];
         txt([NSString stringWithFormat:@"%d", i], 20, y + 8, 34, [NSFont monospacedDigitSystemFontOfSize:24 weight:NSFontWeightLight], i == 1 ? acc : (v > 0 ? fg : dim), NSTextAlignmentLeft);
         NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(60, y + 16, 8, 8)];
         if (on) { [acc set]; [dot fill]; } else { [rgb(0x555555) set]; dot.lineWidth = 1.5; [dot stroke]; }
-        txt(d.title, 78, y + 9, R - 78 - 130, [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], on ? fg : mid, NSTextAlignmentLeft);
+        {   // name, by level (Fx.m)
+            int lv = gFxOn ? LvOf(d.up + [d sumFrom:0]) : 0;      // experience = seconds connected + one second per key press
+            NSString *bd = gFxOn ? LvBadge(lv) : @""; CGFloat bw = gFxOn ? [bd sizeWithAttributes:@{ NSFontAttributeName: badgeF }].width + 8 : 0;
+            NameFx *nf = self.fx[d.key]; if (!nf) { nf = [[NameFx alloc] initWithSeed:(uint32_t)d.key.hash]; self.fx[d.key] = nf; }
+            NSNumber *lm = gLab[d.key]; nf.motion = lm ? lm.intValue : [NameFx motionFor:lv];
+            CGFloat used = [nf draw:d.title font:nameF x:78 y:y + 9 maxW:MAX(40, R - 78 - 130 - bw) level:lv online:on time:ft dt:dt];
+            if (gFxOn) txt(bd, 78 + ceil(used) + 7, y + 12.5, bw + 10, badgeF, FxBadgeColor(lv), NSTextAlignmentLeft);
+            if (on && [NameFx moves:lv]) mv = YES;
+        }
         txt(self.mode == 0 ? span(v) : numS(v), R - 130, y + 7, 130, [NSFont monospacedDigitSystemFontOfSize:16 weight:NSFontWeightRegular], v > 0 ? fg : dim, NSTextAlignmentRight);
         NSString *sub = [NSString stringWithFormat:@"connected %@   ·   today %@   ·   30 days %@   ·   total %@%@", span(d.up), numS([d sumFrom:today]), numS([d sumFrom:d30]), numS([d sumFrom:0]), on ? @"" : @"   ·   not connected"];
         txt(sub, 78, y + 31, R - 78, [NSFont systemFontOfSize:11], dim, NSTextAlignmentLeft);
         [rgb(0x2A2A2A) set]; [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(78, y + 54, R - 78, 4) xRadius:2 yRadius:2] fill];
         CGFloat bw = (R - 78) * v / (double)top; if (v > 0) { [(i == 1 ? acc : rgb(0x8A8A8A)) set]; [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(78, y + 54, MAX(4, bw), 4) xRadius:2 yRadius:2] fill]; }
     }
+    self.moving = mv;
 }
 @end
 static NSWindow *gStatsWin; static StatsView *gStatsView; static NSTextField *gStatsSum; static BOOL gDemo;
@@ -637,6 +665,10 @@ static void statsRefresh(void) {
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     logLine(@"launching");
     @try { storeLoad(); hotLoad(); } @catch (NSException *e) { onException(e); }
+    gFxOn = ![gSettings[@"fx"] isEqualToString:@"0"];
+#ifdef TESTKEYS
+    if ([self levelFrames]) return;
+#endif
     wordReset();
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--demo"]) {      // fake keyboards for screenshots
         gDemo = gNoSave = YES; [gDevices removeAllObjects];
@@ -728,6 +760,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     NSMenuItem *ty = [self act:@"Fix words typed in the wrong 한/영 mode (experimental)" sel:@selector(toggleTypo:) obj:nil in:m]; ty.state = gTap ? NSControlStateValueOn : NSControlStateValueOff;
     NSMenuItem *au = [self act:@"    Also convert by itself at Space" sel:@selector(toggleAuto:) obj:nil in:m]; au.state = autoFix() ? NSControlStateValueOn : NSControlStateValueOff;
     [self act:[NSString stringWithFormat:@"    Shortcut:  %@   —   change…", hotName(gHotMods, gHotKey)] sel:@selector(askHot:) obj:nil in:m];
+    NSMenuItem *fe = [self act:@"Level effects on names" sel:@selector(toggleFx:) obj:nil in:m]; fe.state = gFxOn ? NSControlStateValueOn : NSControlStateValueOff;
     if (@available(macOS 13.0, *)) { NSMenuItem *lg = [self act:@"Start at login" sel:@selector(toggleLogin:) obj:nil in:m]; lg.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff; }
     [self line:@"Only the number of key presses is kept — never which keys." in:m];
     [m addItem:NSMenuItem.separatorItem];
@@ -850,6 +883,38 @@ static void rekey(Device *d, NSString *key) {
     } else { gCount = NO; gSettings[@"count"] = @"0"; }      // devices stay open until restart; input is ignored
     gDirty = YES; storeSave();
 }
+- (void)toggleFx:(id)s { gFxOn = !gFxOn; gSettings[@"fx"] = gFxOn ? @"1" : @"0"; gDirty = YES; storeSave(); gStatsView.needsDisplay = YES; }
+#ifdef TESTKEYS
+/* --levels-frames <dir> <count>: draws the list with keyboards at every level (MKEYS_LAB=motions: one per movement) into PNGs at 30 fps, then quits */
+- (BOOL)levelFrames {
+    NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments; NSUInteger at = [a indexOfObject:@"--levels-frames"];
+    if (at == NSNotFound || at + 2 >= a.count) return NO;
+    NSString *dir = a[at + 1]; int count = a[at + 2].intValue; gNoSave = YES; [gDevices removeAllObjects];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    int today = dayNum(NSDate.date);
+    const char *lab = getenv("MKEYS_LAB");
+    if (lab && !strcmp(lab, "motions")) {
+        static const int LV[] = { 15, 25, 35, 45, 55, 65, 75, 85, 100, 95, 38, 58 }; NSArray<NSString *> *mn = NameFx.motionNames; gLab = [NSMutableDictionary dictionary];
+        for (int i = 0; i < (int)mn.count; i++) { Device *d = [Device new]; d.key = [NSString stringWithFormat:@"MO%d", 100 + i]; d.name = [mn[i] stringByAppendingString:@" 책상 F87"]; d.product = @"Geon F1-8X"; d.online = YES; d.secs[@(today)] = @(LvNeed(LV[i]) * 3600 + 60 * (20 - i)); gDevices[d.key] = d; gLab[d.key] = @(i); }
+    } else {
+        int steps[] = { 0, 1, 4, 7, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100 };
+        for (int i = 0; i < 23; i++) { Device *d = [Device new]; d.key = [NSString stringWithFormat:@"LV%d", 100 + i]; d.name = @"책상 F87"; d.product = @"Geon F1-8X"; d.online = YES; d.secs[@(today)] = @(LvNeed(steps[i]) * 3600 + i); gDevices[d.key] = d; }
+    }
+    CGFloat W = 560, H = 12 + 72.0 * gDevices.count;
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, W, H) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    StatsView *v = [[StatsView alloc] initWithFrame:NSMakeRect(0, 0, W, H)]; w.contentView = v;
+    NSDate *t0 = NSDate.date;
+    for (int f = 0; f < count; f++) {
+        gFxClock = 1 + f / 30.0;
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)(W * 2) pixelsHigh:(NSInteger)(H * 2) bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        rep.size = NSMakeSize(W, H);
+        @autoreleasepool { [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep]; [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"f%03d.png", f]] atomically:NO]; }
+    }
+    NSString *res = [NSString stringWithFormat:@"done %d  %.1f s\n", count, -[t0 timeIntervalSinceNow]];
+    [res writeToFile:[dir stringByAppendingPathComponent:@"result.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    exit(0);
+}
+#endif
 - (void)toggleAuto:(id)s { gSettings[@"auto"] = autoFix() ? @"0" : @"1"; gDirty = YES; storeSave(); }
 - (void)toggleTypo:(id)s {
     if (gTap) { typoStop(); gSettings[@"typo"] = @"0"; }
