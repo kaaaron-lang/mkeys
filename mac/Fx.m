@@ -17,7 +17,6 @@ static C3 hue3(float h, float s, float v) {
     switch (i) { case 0: return (C3){ v, t, p }; case 1: return (C3){ q, v, p }; case 2: return (C3){ p, v, t }; case 3: return (C3){ p, q, v }; case 4: return (C3){ t, p, v }; default: return (C3){ v, p, q }; }
 }
 static float Cl(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
-static C3 clamp3(C3 c) { return (C3){ Cl(c.r), Cl(c.g), Cl(c.b) }; }
 static CGColorRef cg3(C3 c, float a) { return CGColorCreateSRGB(Cl(c.r), Cl(c.g), Cl(c.b), Cl(a)); }
 
 static int Tier(int L) { return L <= 0 ? 0 : L < 5 ? 1 : L < 10 ? 2 : L >= 100 ? 12 : L / 10 + 2; }

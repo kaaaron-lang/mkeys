@@ -7,6 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: MKEYS_DEFS=-DTESTKEYS bash mac/build.sh
-      - run: MKEYS_LAB="${{ inputs.lab }}" timeout 300 mac/Mkeys.app/Contents/MacOS/Mkeys --levels-frames "$RUNNER_TEMP/fr" 90; cat "$RUNNER_TEMP/fr/result.txt"; cat ~/Library/Logs/Mkeys.log | tail -20
+      - timeout-minutes: 6
+        run: MKEYS_LAB="${{ inputs.lab }}" mac/Mkeys.app/Contents/MacOS/Mkeys --levels-frames "$RUNNER_TEMP/fr" 90; cat "$RUNNER_TEMP/fr/result.txt"; tail -20 ~/Library/Logs/Mkeys.log
       - uses: actions/upload-artifact@v4
         with: { name: frames, path: "${{ runner.temp }}/fr" }
