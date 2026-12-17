@@ -23,8 +23,9 @@
 #import <unistd.h>
 #import <QuartzCore/QuartzCore.h>
 #import "Fx.h"
+#import "Update.h"
 
-static void logLine(NSString *t); static void onException(NSException *e);
+void logLine(NSString *t); static void onException(NSException *e);
 
 static NSString *const SITE = @"https://mholic.com/kb/index.html";
 static const int64_t MAGIC = 0x4D484B59;       // tag on events we post ourselves
@@ -707,6 +708,7 @@ static void statsRefresh(void) {
             if (gCount) { if (@available(macOS 10.15, *)) IOHIDRequestAccess(kIOHIDRequestTypeListenEvent); }
             hidStart(); logLine([NSString stringWithFormat:@"keyboards: %lu seen, counting %@", (unsigned long)gByDev.count, !gCount ? @"off" : gHidOpen ? @"on" : @"on, input monitoring not allowed yet"]);
             if ([gSettings[@"typo"] isEqualToString:@"1"]) typoStart();
+            if (TENV("MKEYS_UPDATE_AUTO")) updateCheck();      // test build
             if (TENV("MKEYS_TEST_HOT")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self askHot:nil]; logLine([NSString stringWithFormat:@"test: shortcut is now %@ (%d:%d), stored %@", hotName(gHotMods, gHotKey), gHotMods, gHotKey, gSettings[@"hotkey"]]); });      // test build
         } @catch (NSException *e) { onException(e); }
     });
@@ -775,9 +777,11 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     [self line:@"Only the number of key presses is kept, never which keys." in:m];
     [m addItem:NSMenuItem.separatorItem];
     [self line:[NSString stringWithFormat:@"Version %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]] in:m];
+    [self act:@"Check for Updates…" sel:@selector(checkUpdates:) obj:nil in:m];
     [self act:@"Quit Mkeys" sel:@selector(quit:) obj:nil in:m];
 }
 - (void)quit:(id)s { [NSApp terminate:nil]; }
+- (void)checkUpdates:(id)s { updateCheck(); }
 - (void)statsMode:(NSSegmentedControl *)c { gStatsView.mode = (int)c.selectedSegment; statsRefresh(); }
 - (void)windowDidResize:(NSNotification *)n { statsRefresh(); }
 - (void)openStats:(id)s {
@@ -946,7 +950,7 @@ static void rekey(Device *d, NSString *key) {
 
 /* ~/Library/Logs/Mkeys.log: startup steps and crashes. Tells a crash apart from a launch Gatekeeper blocked. */
 static int gLogFd = -1;
-static void logLine(NSString *t) {
+void logLine(NSString *t) {
     if (gLogFd < 0) return;
     NSDateFormatter *f = [NSDateFormatter new]; f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
     NSData *d = [[NSString stringWithFormat:@"%@  %@\n", [f stringFromDate:NSDate.date], t] dataUsingEncoding:NSUTF8StringEncoding];
