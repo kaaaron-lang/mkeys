@@ -210,7 +210,7 @@ static NSTextField *Field(NSString *ph) {
     CGFloat h = 30, w = [self kbW]; NSRect r = NSMakeRect(right - w, y, w, h); BOOL on = gSel.count > 0, hot = [self.hover isEqual:@"kb"];
     Fill(r, h / 2, U(on ? 0x2A1A10 : hot ? 0x222222 : 0x1B1B1B));
     T(KbLabel(), NSMakeRect(r.origin.x + 14, y + 7, w - 38, 18), F(12, NSFontWeightRegular), U(on ? ACC : FG), NSTextAlignmentLeft);
-    T(@"▾", NSMakeRect(NSMaxX(r) - 26, y + 7, 16, 18), F(10, NSFontWeightRegular), U(DIM), NSTextAlignmentCenter);
+    { NSBezierPath *v = [NSBezierPath bezierPath]; CGFloat cx = NSMaxX(r) - 18, cy = y + h / 2; [v moveToPoint:NSMakePoint(cx - 4, cy - 2)]; [v lineToPoint:NSMakePoint(cx + 4, cy - 2)]; [v lineToPoint:NSMakePoint(cx, cy + 3)]; [v closePath]; [U(DIM) set]; [v fill]; }
     [self.hits addObject:@[[NSValue valueWithRect:r], @"kb"]];
 }
 static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C); CGFloat t = pow(v / (double)MAX(1, mx), .6); return Mix(BG, ACC, .18 + .82 * t); }
