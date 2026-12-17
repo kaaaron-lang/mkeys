@@ -10,6 +10,7 @@
 void logLine(NSString *t);
 static NSString *const API = @"https://api.github.com/repos/kaaaron-lang/mkeys/releases/latest";
 static NSString *const PAGE = @"https://mholic.com/kb/app.html";
+static NSString *const REL = @"https://github.com/kaaaron-lang/mkeys/releases";
 static BOOL busy;
 
 #ifdef TESTKEYS
@@ -29,18 +30,20 @@ static void say(NSString *msg, BOOL warn) {
     NSAlert *a = [NSAlert new]; a.messageText = warn ? @"Mkeys update" : @"Mkeys"; a.informativeText = msg; a.alertStyle = warn ? NSAlertStyleWarning : NSAlertStyleInformational;
     [NSApp activateIgnoringOtherApps:YES]; [a runModal];
 }
-static NSData *fetch(NSString *url, NSString **err) {
+static NSData *fetchAt(NSString *url, NSString **err, NSURL **at) {
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60];
     [r setValue:[@"Mkeys/" stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]] forHTTPHeaderField:@"User-Agent"];
     __block NSData *out = nil; __block NSString *e = nil; dispatch_semaphore_t s = dispatch_semaphore_create(0);
     [[NSURLSession.sharedSession dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *res, NSError *er) {
         NSInteger code = [(NSHTTPURLResponse *)res statusCode];
         if (er) e = er.localizedDescription; else if (code != 200) e = [NSString stringWithFormat:@"HTTP %ld", (long)code]; else out = d;
+        if (at) *at = res.URL;
         dispatch_semaphore_signal(s);
     }] resume];
     dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
     if (err) *err = e; return out;
 }
+static NSData *fetch(NSString *url, NSString **err) { return fetchAt(url, err, NULL); }
 static NSString *sha256(NSData *d) {
     unsigned char h[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(d.bytes, (CC_LONG)d.length, h);
     NSMutableString *s = [NSMutableString string]; for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [s appendFormat:@"%02x", h[i]]; return s;
@@ -112,6 +115,18 @@ void updateCheck(void) {
         NSString *e = nil; NSData *d = fetch(API, &e);
         NSDictionary *r = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
         NSString *ver = nil, *name = nil, *url = nil, *want = nil, *notes = @"";
+        if (!d) {      // the API is rate-limited per address (shared networks): read the release page instead
+            NSURL *at = nil; NSString *e2 = nil; NSData *h = fetchAt([REL stringByAppendingString:@"/latest"], &e2, &at);
+            NSString *html = h ? [[NSString alloc] initWithData:h encoding:NSUTF8StringEncoding] : nil;
+            NSString *tag = at.lastPathComponent;
+            NSRegularExpression *hx = [NSRegularExpression regularExpressionWithPattern:@"\\b([0-9a-f]{64})\\s+(Mkeys-(\\d+\\.\\d+\\.\\d+)\\.dmg)\\b" options:0 error:nil];
+            NSTextCheckingResult *m = html ? [hx firstMatchInString:html options:0 range:NSMakeRange(0, html.length)] : nil;
+            if (m && [at.path containsString:@"/releases/tag/"]) {
+                want = [html substringWithRange:[m rangeAtIndex:1]]; name = [html substringWithRange:[m rangeAtIndex:2]]; ver = [html substringWithRange:[m rangeAtIndex:3]];
+                url = [NSString stringWithFormat:@"%@/download/%@/%@", REL, tag, name]; d = h;
+                logLine([NSString stringWithFormat:@"update: API %@, used the release page", e]);
+            }
+        }
         if ([r isKindOfClass:NSDictionary.class]) {
             NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"^Mkeys-(\\d+\\.\\d+\\.\\d+)\\.dmg$" options:0 error:nil];
             for (NSDictionary *a in r[@"assets"]) {
