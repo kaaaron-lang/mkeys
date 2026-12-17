@@ -195,7 +195,7 @@ static void storeSave(void) {
     }
     if ([b writeToFile:dataPath() atomically:YES encoding:NSUTF8StringEncoding error:nil]) gDirty = NO;   // atomic write
 }
-static int dayNum(NSDate *t) { NSDateComponents *c = [NSCalendar.currentCalendar components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:t]; return (int)(c.year * 10000 + c.month * 100 + c.day); }
+static int dayNum(NSDate *t) { static NSCalendar *g; if (!g) g = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; NSDateComponents *c = [g components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:t]; return (int)(c.year * 10000 + c.month * 100 + c.day); }
 static NSString *stamp(void) { NSDateFormatter *f = [NSDateFormatter new]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.dateFormat = @"yyyy-MM-dd HH:mm"; return [f stringFromDate:NSDate.date]; }
 
 #pragma mark - keyboards (IOKit HID)

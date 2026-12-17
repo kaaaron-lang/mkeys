@@ -22,7 +22,7 @@ static CGFloat Caps(NSString *s, CGFloat x, CGFloat y, NSColor *c, BOOL right) {
 static void Fill(NSRect r, CGFloat rad, NSColor *c) { [c set]; [[NSBezierPath bezierPathWithRoundedRect:r xRadius:rad yRadius:rad] fill]; }
 static void Ring(NSRect r, CGFloat rad, NSColor *c, CGFloat w) { [c set]; NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, w / 2, w / 2) xRadius:rad yRadius:rad]; p.lineWidth = w; [p stroke]; }
 
-static NSCalendar *Cal(void) { return NSCalendar.currentCalendar; }
+static NSCalendar *Cal(void) { static NSCalendar *g; if (!g) g = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; return g; }      // day keys are Gregorian on both systems
 static int Key(NSDate *d) { NSDateComponents *c = [Cal() components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:d]; return (int)(c.year * 10000 + c.month * 100 + c.day); }
 static NSDate *Day(NSDate *d) { return [Cal() startOfDayForDate:d]; }
 static NSDate *AddD(NSDate *d, NSInteger n) { return [Cal() dateByAddingUnit:NSCalendarUnitDay value:n toDate:d options:0]; }
