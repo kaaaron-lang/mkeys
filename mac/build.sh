@@ -7,7 +7,7 @@ APP="Mkeys.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 clang ${MKEYS_DEFS:-} -fobjc-arc -O2 -Wall -mmacosx-version-min=11.0 -arch arm64 -arch x86_64 \
   -framework Cocoa -framework IOKit -framework Carbon -framework ServiceManagement -framework QuartzCore -framework CoreText -framework Security -lz \
-  main.m Fx.m Update.m -o "$APP/Contents/MacOS/Mkeys"
+  main.m Fx.m Update.m Usage.m -o "$APP/Contents/MacOS/Mkeys"
 strip -x "$APP/Contents/MacOS/Mkeys"
 cp Info.plist "$APP/Contents/Info.plist"
 cp ../data/words.gz ../data/syl.txt "$APP/Contents/Resources/"

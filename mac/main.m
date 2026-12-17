@@ -24,6 +24,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import "Fx.h"
 #import "Update.h"
+#import "Device.h"
+#import "Usage.h"
 
 void logLine(NSString *t); static void onException(NSException *e);
 
@@ -130,11 +132,6 @@ static BOOL toEnglish(NSString *keys) {
 
 #pragma mark - data (same file layout as Windows: D / C / S lines, tab separated)
 
-@interface Device : NSObject
-@property NSString *key, *vid, *pid, *serial, *product, *maker, *fw, *via, *name, *first, *last;
-@property NSMutableDictionary<NSNumber *, NSNumber *> *days, *secs;      // yyyymmdd -> seconds connected
-@property BOOL online, viaOnline;
-@end
 @implementation Device
 - (instancetype)init { if ((self = [super init])) { _key = _vid = _pid = _serial = _product = _maker = _fw = _via = _name = _first = _last = @""; _days = [NSMutableDictionary dictionary]; _secs = [NSMutableDictionary dictionary]; } return self; }
 - (NSString *)title {
@@ -146,7 +143,7 @@ static BOOL toEnglish(NSString *keys) {
 - (long long)sumFrom:(int)day { __block long long n = 0; [self.days enumerateKeysAndObjectsUsingBlock:^(NSNumber *k, NSNumber *v, BOOL *stop) { if (k.intValue >= day) n += v.longLongValue; }]; return n; }
 @end
 
-static NSMutableDictionary<NSString *, Device *> *gDevices, *gPending;
+NSMutableDictionary<NSString *, Device *> *gDevices; static NSMutableDictionary<NSString *, Device *> *gPending;
 static NSMutableDictionary<NSString *, NSString *> *gSettings;
 static BOOL gDirty;
 
@@ -679,6 +676,7 @@ static void statsRefresh(void) {
     gFxOn = ![gSettings[@"fx"] isEqualToString:@"0"];
 #ifdef TESTKEYS
     if ([self levelFrames]) return;
+    { NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments; NSUInteger at = [a indexOfObject:@"--usage-shots"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; usageShots(a[at + 1]); exit(0); } }
 #endif
     wordReset();
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--demo"]) {      // fake keyboards for screenshots
@@ -738,7 +736,8 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
         BOOL ao = a.online || a.viaOnline, bo = b.online || b.viaOnline; if (ao != bo) return ao ? NSOrderedAscending : NSOrderedDescending;
         long long x = [a sumFrom:d30], y = [b sumFrom:d30]; return x == y ? [a.key compare:b.key] : (x > y ? NSOrderedAscending : NSOrderedDescending); }];
     long long all30 = 0; for (Device *d in ds) all30 += [d sumFrom:d30];
-    [self act:@"Statistics…" sel:@selector(openStats:) obj:nil in:m]; [m addItem:NSMenuItem.separatorItem];
+    [self act:@"Statistics…" sel:@selector(openStats:) obj:nil in:m];
+    [self act:@"Usage by Period…" sel:@selector(openUsage:) obj:nil in:m]; [m addItem:NSMenuItem.separatorItem];
     if (gCount && !gHidOpen) [self act:@"⚠ Allow “Input Monitoring” for Mkeys…" sel:@selector(openPrivacy:) obj:@"Privacy_ListenEvent" in:m];
     if (!ds.count) [self line:@"No keyboards yet. Type on one." in:m];
     int rank = 0;
@@ -803,6 +802,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     }
     [NSApp activateIgnoringOtherApps:YES]; [gStatsWin makeKeyAndOrderFront:nil]; statsRefresh();
 }
+- (void)openUsage:(id)s { usageOpen(); }
 - (void)openPrivacy:(NSMenuItem *)s { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:s.representedObject]]]; }
 /* Open the keymap page for this board. WebHID needs Chrome or Edge. */
 - (void)openKeymap:(NSMenuItem *)s {

@@ -1,0 +1,13 @@
+name: usage
+on: { push: { branches: [usage] }, workflow_dispatch: {} }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: MKEYS_DEFS=-DTESTKEYS bash mac/build.sh
+      - timeout-minutes: 3
+        run: mac/Mkeys.app/Contents/MacOS/Mkeys --usage-shots "$RUNNER_TEMP/us"; cat "$RUNNER_TEMP/us/result.txt"; tail -20 ~/Library/Logs/Mkeys.log
+      - uses: actions/upload-artifact@v4
+        with: { name: usage, path: "${{ runner.temp }}/us" }
