@@ -523,7 +523,7 @@ static void hotLoad(void) { NSArray<NSString *> *p = [gSettings[@"hotkey"] compo
 /* Remote desktop and VM windows: the other machine does its own repair. */
 static BOOL remoteFront(void) {
     static NSSet *ids; static dispatch_once_t once;
-    dispatch_once(&once, ^{ ids = [NSSet setWithArray:@[@"com.microsoft.rdc.macos", @"com.microsoft.rdc.osx.beta", @"com.microsoft.rdc.mac", @"com.apple.ScreenSharing",
+    dispatch_once(&once, ^{ ids = [NSSet setWithArray:@[@"com.microsoft.rdc.macos", @"com.microsoft.windowsapp", @"com.microsoft.rdc.osx.beta", @"com.microsoft.rdc.mac", @"com.apple.ScreenSharing",
         @"com.parallels.desktop.console", @"com.vmware.fusion", @"com.utmapp.UTM", @"org.virtualbox.app.VirtualBoxVM", @"com.realvnc.vncviewer",
         @"com.teamviewer.TeamViewer", @"com.p5sys.jump.mac.viewer", @"com.anydesk.anydeskmacos", @"com.parsec.www", @"com.citrix.receiver.icaviewer.mac"]]; });
     NSString *b = NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
