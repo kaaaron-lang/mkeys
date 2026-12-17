@@ -520,6 +520,15 @@ static NSString *hotName(int mods, int kc) {
 /* Auto-convert at Space: off by default (it guesses). MKEYS_AUTO: test build. */
 static BOOL autoFix(void) { const char *t = TENV("MKEYS_AUTO"); if (t) return t[0] == '1'; return [gSettings[@"auto"] isEqualToString:@"1"]; }
 static void hotLoad(void) { NSArray<NSString *> *p = [gSettings[@"hotkey"] componentsSeparatedByString:@":"]; if (p.count == 2 && !hotBad(p[0].intValue, p[1].intValue)) { gHotMods = p[0].intValue; gHotKey = p[1].intValue; } }
+/* Remote desktop and VM windows: the other machine does its own repair. */
+static BOOL remoteFront(void) {
+    static NSSet *ids; static dispatch_once_t once;
+    dispatch_once(&once, ^{ ids = [NSSet setWithArray:@[@"com.microsoft.rdc.macos", @"com.microsoft.rdc.osx.beta", @"com.microsoft.rdc.mac", @"com.apple.ScreenSharing",
+        @"com.parallels.desktop.console", @"com.vmware.fusion", @"com.utmapp.UTM", @"org.virtualbox.app.VirtualBoxVM", @"com.realvnc.vncviewer",
+        @"com.teamviewer.TeamViewer", @"com.p5sys.jump.mac.viewer", @"com.anydesk.anydeskmacos", @"com.parsec.www", @"com.citrix.receiver.icaviewer.mac"]]; });
+    NSString *b = NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
+    return b && [ids containsObject:b];
+}
 static CGEventRef onTap(CGEventTapProxy proxy, CGEventType type, CGEventRef ev, void *ctx) {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) { if (gTap) CGEventTapEnable(gTap, true); return ev; }
     if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
@@ -528,6 +537,7 @@ static CGEventRef onTap(CGEventTapProxy proxy, CGEventType type, CGEventRef ev, 
         if (type == kCGEventKeyUp) return ev;
     } else { wordReset(); return ev; }                                             // mouse click: caret may have moved
     if (IsSecureEventInputEnabled()) { wordReset(); return ev; }                    // secure input: ignore
+    if (remoteFront()) { wordReset(); return ev; }
     CGEventFlags fl = CGEventGetFlags(ev); int kc = (int)CGEventGetIntegerValueField(ev, kCGKeyboardEventKeycode);
     if (gCapturing || CGEventGetIntegerValueField(ev, kCGKeyboardEventAutorepeat)) { wordReset(); return ev; }
     if (kc == gHotKey && modsOf(fl) == gHotMods) {                                   // shortcut: consumed
@@ -620,7 +630,7 @@ static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test bui
     for (NSString *k in self.fx.allKeys) if (!gDevices[k]) [self.fx removeObjectForKey:k];       // forgotten keyboards
     NSArray<Device *> *ds = [self ranked]; CGFloat W = self.bounds.size.width, R = W - 24;
     NSColor *fg = rgb(0xF2F2F2), *mid = rgb(0xA8A8A8), *dim = rgb(0x777777), *acc = rgb(0xFF6A00);
-    if (!ds.count) { self.moving = NO; txt(@"No keyboards yet — type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
+    if (!ds.count) { self.moving = NO; txt(@"No keyboards yet. Type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
     NSDate *now = NSDate.date; int today = dayNum(now), d30 = dayNum([now dateByAddingTimeInterval:-29 * 86400]);
     long long top = MAX(1, [self val:ds[0]]); int i = 0;
     static double t0; if (!t0) t0 = CACurrentMediaTime();
@@ -728,7 +738,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     long long all30 = 0; for (Device *d in ds) all30 += [d sumFrom:d30];
     [self act:@"Statistics…" sel:@selector(openStats:) obj:nil in:m]; [m addItem:NSMenuItem.separatorItem];
     if (gCount && !gHidOpen) [self act:@"⚠ Allow “Input Monitoring” for Mkeys…" sel:@selector(openPrivacy:) obj:@"Privacy_ListenEvent" in:m];
-    if (!ds.count) [self line:@"No keyboards yet — type on one" in:m];
+    if (!ds.count) [self line:@"No keyboards yet. Type on one." in:m];
     int rank = 0;
     for (Device *d in ds) {
         BOOL on = d.online || d.viaOnline; long long s30 = [d sumFrom:d30]; rank++;
@@ -759,10 +769,10 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     NSMenuItem *ct = [self act:@"Count key presses" sel:@selector(toggleCount:) obj:nil in:m]; ct.state = gCount ? NSControlStateValueOn : NSControlStateValueOff;
     NSMenuItem *ty = [self act:@"Fix words typed in the wrong 한/영 mode (experimental)" sel:@selector(toggleTypo:) obj:nil in:m]; ty.state = gTap ? NSControlStateValueOn : NSControlStateValueOff;
     NSMenuItem *au = [self act:@"    Also convert by itself at Space" sel:@selector(toggleAuto:) obj:nil in:m]; au.state = autoFix() ? NSControlStateValueOn : NSControlStateValueOff;
-    [self act:[NSString stringWithFormat:@"    Shortcut:  %@   —   change…", hotName(gHotMods, gHotKey)] sel:@selector(askHot:) obj:nil in:m];
+    [self act:[NSString stringWithFormat:@"    Shortcut:  %@   (change…)", hotName(gHotMods, gHotKey)] sel:@selector(askHot:) obj:nil in:m];
     NSMenuItem *fe = [self act:@"Level effects on names" sel:@selector(toggleFx:) obj:nil in:m]; fe.state = gFxOn ? NSControlStateValueOn : NSControlStateValueOff;
     if (@available(macOS 13.0, *)) { NSMenuItem *lg = [self act:@"Start at login" sel:@selector(toggleLogin:) obj:nil in:m]; lg.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff; }
-    [self line:@"Only the number of key presses is kept — never which keys." in:m];
+    [self line:@"Only the number of key presses is kept, never which keys." in:m];
     [m addItem:NSMenuItem.separatorItem];
     [self line:[NSString stringWithFormat:@"Version %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]] in:m];
     [self act:@"Quit Mkeys" sel:@selector(quit:) obj:nil in:m];
@@ -773,7 +783,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
 - (void)openStats:(id)s {
     if (!gStatsWin) {
         NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 470) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-        w.title = @"Mkeys — Statistics"; w.releasedWhenClosed = NO; w.minSize = NSMakeSize(420, 300); w.backgroundColor = rgb(0x111111);
+        w.title = @"Mkeys Statistics"; w.releasedWhenClosed = NO; w.minSize = NSMakeSize(420, 300); w.backgroundColor = rgb(0x111111);
         w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]; w.titlebarAppearsTransparent = YES; w.delegate = (id)self;
         NSView *c = w.contentView; CGFloat W = 560, H = 470, top = 104;
         NSTextField *(^label)(NSString *, NSRect, NSFont *, NSColor *) = ^(NSString *t, NSRect r, NSFont *f, NSColor *col) {
@@ -874,7 +884,7 @@ static void rekey(Device *d, NSString *key) {
 - (void)toggleCount:(id)s {
     if (!gCount) {
         NSAlert *a = [NSAlert new]; a.messageText = @"Count key presses per keyboard?";
-        a.informativeText = @"While this is on, Mkeys receives every key press so it can be counted. Only the number per keyboard and day is kept — not which key.\n\nmacOS will ask you to allow “Input Monitoring” for Mkeys.\n\nKeyboards without a VIA / Vial channel are listed only while this is on.";
+        a.informativeText = @"While this is on, Mkeys receives every key press so it can be counted. Only the number per keyboard and day is kept, not which key.\n\nmacOS will ask you to allow “Input Monitoring” for Mkeys.\n\nKeyboards without a VIA / Vial channel are listed only while this is on.";
         [a addButtonWithTitle:@"Turn on"]; [a addButtonWithTitle:@"Cancel"]; [NSApp activateIgnoringOtherApps:YES];
         if ([a runModal] != NSAlertFirstButtonReturn) return;
         gCount = YES; gSettings[@"count"] = @"1";
