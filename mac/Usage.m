@@ -121,17 +121,18 @@ static NSTextField *Field(NSString *ph) {
     return self;
 }
 - (void)updateTrackingAreas { [super updateTrackingAreas]; for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a]; [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]]; }
-- (void)controlTextDidChange:(NSNotification *)n { self.q = [self.search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; self.listScroll = 0; self.needsDisplay = YES; }
+- (void)textChanged { self.q = [self.search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; self.listScroll = 0; self.needsDisplay = YES; }
+- (void)controlTextDidChange:(NSNotification *)n { [self textChanged]; }
 - (BOOL)control:(NSControl *)c textView:(NSTextView *)tv doCommandBySelector:(SEL)sel { if (sel == @selector(cancelOperation:)) { [self escape]; return YES; } return NO; }
 - (void)escape {
-    if (self.search.stringValue.length) { self.search.stringValue = @""; [self controlTextDidChange:nil]; return; }
+    if (self.search.stringValue.length) { self.search.stringValue = @""; [self textChanged]; return; }
     if (self.all) { [self less]; return; }
     [self.window performClose:nil];
 }
 - (void)cancelOperation:(id)s { [self escape]; }
 - (void)less { self.all = NO; self.q = @""; self.search.stringValue = @""; self.search.hidden = YES; self.listScroll = 0; [self.window makeFirstResponder:self]; self.needsDisplay = YES; }
 - (NSDate *)clampMonth:(NSDate *)m {
-    NSDate *hi = MonthOf(NSDate.date), lo = MonthOf(First()); if (Key(lo) > Key(AddM(hi, -12))) lo = AddM(hi, -12);
+    NSDate *hi = MonthOf(NSDate.date), *lo = MonthOf(First()); if (Key(lo) > Key(AddM(hi, -12))) lo = AddM(hi, -12);
     return Key(m) > Key(hi) ? hi : Key(m) < Key(lo) ? lo : m;
 }
 - (void)month:(int)n { gMonth = [self clampMonth:AddM(gMonth, n)]; self.needsDisplay = YES; }
