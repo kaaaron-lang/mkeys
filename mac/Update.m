@@ -33,15 +33,15 @@ static void say(NSString *msg, BOOL warn) {
 static NSData *fetchAt(NSString *url, NSString **err, NSURL **at) {
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60];
     [r setValue:[@"Mkeys/" stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]] forHTTPHeaderField:@"User-Agent"];
-    __block NSData *out = nil; __block NSString *e = nil; dispatch_semaphore_t s = dispatch_semaphore_create(0);
+    __block NSData *out = nil; __block NSString *e = nil; __block NSURL *final = nil; dispatch_semaphore_t s = dispatch_semaphore_create(0);
     [[NSURLSession.sharedSession dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *res, NSError *er) {
         NSInteger code = [(NSHTTPURLResponse *)res statusCode];
         if (er) e = er.localizedDescription; else if (code != 200) e = [NSString stringWithFormat:@"HTTP %ld", (long)code]; else out = d;
-        if (at) *at = res.URL;
+        final = res.URL;
         dispatch_semaphore_signal(s);
     }] resume];
     dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
-    if (err) *err = e; return out;
+    if (err) *err = e; if (at) *at = final; return out;
 }
 static NSData *fetch(NSString *url, NSString **err) { return fetchAt(url, err, NULL); }
 static NSString *sha256(NSData *d) {
