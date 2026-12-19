@@ -124,9 +124,9 @@ static void relink(void) { gLinked = nil; accountLink(); usageChanged(); }
 static void signOutHere(void) { keyClear(); gSeen = @""; gOthers = nil; gComputers = 0; gLast = nil; [gSent removeAllObjects]; [NSFileManager.defaultManager removeItemAtPath:cache() error:nil]; relink(); }
 
 static void syncNow(void);
-static void sendFrom(BOOL partial, NSArray *boards, NSArray *ks, NSArray<NSArray *> *rows, NSUInteger at, NSString *tok, NSString *mark) {
+static void sendFrom(NSArray *keep, NSArray *boards, NSArray *ks, NSArray<NSArray *> *rows, NSUInteger at, NSString *tok, NSString *mark) {
     NSArray *part = [rows subarrayWithRange:NSMakeRange(at, MIN((NSUInteger)2500, rows.count - at))]; NSUInteger end = at + part.count;
-    call(@"/sync", @{ @"boards": boards, @"rows": part, @"seen": mark, @"partial": partial ? @YES : @NO }, tok, ^(NSInteger st, NSDictionary *d, NSString *err) {
+    call(@"/sync", @{ @"boards": boards, @"rows": part, @"seen": mark, @"keep": keep }, tok, ^(NSInteger st, NSDictionary *d, NSString *err) {
         if (![gTok isEqual:tok]) { gBusy = gAgain = NO; if (on()) syncNow(); return; }      // signed out, or into another account, meanwhile
         if (st == 401) { gBusy = gAgain = NO; signOutHere(); gNote = @"Signed out by the server."; return; }
         if (err) { gBusy = gAgain = NO; gNote = err; return; }
@@ -136,18 +136,18 @@ static void sendFrom(BOOL partial, NSArray *boards, NSArray *ks, NSArray<NSArray
             gOthers = d[@"others"]; gComputers = (int)I(d[@"computers"]); gSeen = seen; relink();
             [[NSJSONSerialization dataWithJSONObject:@{ @"seen": gSeen, @"computers": @(gComputers), @"others": gOthers } options:0 error:nil] writeToFile:cache() options:NSDataWritingAtomic error:nil];
         }
-        if (end < rows.count) { sendFrom(partial, boards, ks, rows, end, tok, seen); return; }
+        if (end < rows.count) { sendFrom(keep, boards, ks, rows, end, tok, seen); return; }
         for (NSString *k in gSent.allKeys) if (![ks containsObject:k]) [gSent removeObjectForKey:k];
         gBusy = NO; gNote = @""; gLast = NSDate.date; if (gAgain) { gAgain = NO; syncNow(); }
     });
 }
 static void syncNow(void) {
     if (!on()) return; if (gBusy) { gAgain = YES; return; }
-    gBusy = YES; BOOL partial = NO; NSString *inst = install(); NSMutableArray *boards = [NSMutableArray array], *ks = [NSMutableArray array], *rows = [NSMutableArray array];
+    gBusy = YES; NSMutableArray *keep = [NSMutableArray array]; NSString *inst = install(); NSMutableArray *boards = [NSMutableArray array], *ks = [NSMutableArray array], *rows = [NSMutableArray array];
     NSArray<Device *> *ds = [gDevices.allValues sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) { NSComparisonResult r = [b.last compare:a.last]; return r ? r : [a.key compare:b.key]; }];
     for (Device *d in ds) {
-        if (!d.days.count && !d.secs.count) continue; if (ks.count >= 200) { partial = YES; break; }      // the server must not take the rest for forgotten
-        NSString *k = numberOf(d.key, inst); NSNumber *at = @(ks.count); [ks addObject:k];
+        if (!d.days.count && !d.secs.count) continue; NSString *k = numberOf(d.key, inst); if (keep.count < 1000) [keep addObject:k]; if (ks.count >= 200) continue;      // the rest is named in keep, so the server does not take it for forgotten
+        NSNumber *at = @(ks.count); [ks addObject:k];
         [boards addObject:@{ @"k": k, @"name": d.name, @"product": d.product, @"vid": d.vid, @"pid": d.pid }];
         NSMutableSet<NSNumber *> *days = [NSMutableSet setWithArray:d.days.allKeys]; [days addObjectsFromArray:d.secs.allKeys];
         for (NSNumber *day in days) {
@@ -157,7 +157,7 @@ static void syncNow(void) {
             [rows addObject:@[at, day, n, s]];
         }
     }
-    sendFrom(partial, boards, ks, rows, 0, gTok, gSeen);
+    sendFrom(keep, boards, ks, rows, 0, gTok, gSeen);
 }
 void accountSyncIfOld(void) { if (on() && !gBusy && (!gLast || -gLast.timeIntervalSinceNow > 60)) syncNow(); }
 
