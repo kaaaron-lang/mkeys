@@ -1,0 +1,19 @@
+name: account
+on: { push: { branches: [account] }, workflow_dispatch: {} }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" mac/Info.plist
+          MKEYS_DEFS=-DTESTKEYS bash mac/build.sh
+      - timeout-minutes: 4
+        run: |
+          python3 test/stub.py > "$RUNNER_TEMP/stub.txt" 2>&1 & sleep 1
+          MKEYS_API=http://127.0.0.1:8123 mac/Mkeys.app/Contents/MacOS/Mkeys --account-test "$RUNNER_TEMP/at" || true
+          cat "$RUNNER_TEMP/at/result.txt"; cat "$RUNNER_TEMP/stub.txt"; tail -20 ~/Library/Logs/Mkeys.log
+          grep -rl "mk1_" "$RUNNER_TEMP/at" ~/Library/Application\ Support/Mkeys 2>/dev/null && echo "TOKEN ON DISK" || echo "no token on disk"
+      - uses: actions/upload-artifact@v4
+        with: { name: account, path: "${{ runner.temp }}/at" }

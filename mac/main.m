@@ -26,6 +26,7 @@
 #import "Update.h"
 #import "Device.h"
 #import "Usage.h"
+#import "Account.h"
 
 void logLine(NSString *t); static void onException(NSException *e);
 
@@ -132,6 +133,7 @@ static BOOL toEnglish(NSString *keys) {
 
 #pragma mark - data (same file layout as Windows: D / C / S lines, tab separated)
 
+static void storeSave(void);
 @implementation Device
 - (instancetype)init { if ((self = [super init])) { _key = _vid = _pid = _serial = _product = _maker = _fw = _via = _name = _first = _last = @""; _days = [NSMutableDictionary dictionary]; _secs = [NSMutableDictionary dictionary]; } return self; }
 - (NSString *)title {
@@ -139,13 +141,20 @@ static BOOL toEnglish(NSString *keys) {
     NSString *b = self.product.length ? self.product : (h.location == NSNotFound ? self.key : [self.key substringToIndex:h.location]);
     return h.location == NSNotFound ? b : [NSString stringWithFormat:@"%@  #%@", b, [self.key substringFromIndex:h.location + 1]];
 }
-- (long long)up { long long n = 0; for (NSNumber *v in self.secs.allValues) n += v.longLongValue; return n; }
-- (long long)sumFrom:(int)day { __block long long n = 0; [self.days enumerateKeysAndObjectsUsingBlock:^(NSNumber *k, NSNumber *v, BOOL *stop) { if (k.intValue >= day) n += v.longLongValue; }]; return n; }
+static long long total(NSDictionary<NSNumber *, NSNumber *> *a, int day) { __block long long n = 0; [a enumerateKeysAndObjectsUsingBlock:^(NSNumber *k, NSNumber *v, BOOL *stop) { if (k.intValue >= day) n += v.longLongValue; }]; return n; }
+- (long long)up { return total(self.secs, 0) + (gAll ? total(self.osecs, 0) : 0); }
+- (long long)keysOn:(int)day { return self.days[@(day)].longLongValue + (gAll ? self.odays[@(day)].longLongValue : 0); }
+- (long long)secsOn:(int)day { return self.secs[@(day)].longLongValue + (gAll ? self.osecs[@(day)].longLongValue : 0); }
+- (long long)sumFrom:(int)day { return total(self.days, day) + (gAll ? total(self.odays, day) : 0); }
 @end
 
 NSMutableDictionary<NSString *, Device *> *gDevices; static NSMutableDictionary<NSString *, Device *> *gPending;
 static NSMutableDictionary<NSString *, NSString *> *gSettings;
 static BOOL gDirty;
+NSArray<Device *> *shownDevices(void) { accountLink(); return gAll && gFar.count ? [gDevices.allValues arrayByAddingObjectsFromArray:gFar.allValues] : gDevices.allValues; }
+Device *findDevice(NSString *key) { return gDevices[key] ?: (gAll ? gFar[key] : nil); }
+NSString *settingGet(NSString *k) { return gSettings[k] ?: @""; }
+void settingPut(NSString *k, NSString *v) { gSettings[k] = v; gDirty = YES; storeSave(); }
 
 static NSString *clean(NSString *s) {
     if (!s) return @"";
@@ -618,14 +627,14 @@ static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test bui
 }
 - (long long)val:(Device *)d { NSDate *now = NSDate.date; return self.mode == 0 ? d.up : [d sumFrom:self.mode == 1 ? dayNum([now dateByAddingTimeInterval:-29 * 86400]) : 0]; }
 - (NSArray<Device *> *)ranked {
-    return [gDevices.allValues sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) {
+    return [shownDevices() sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) {
         long long x = [self val:a], y = [self val:b]; if (x != y) return x > y ? NSOrderedAscending : NSOrderedDescending;
         NSComparisonResult r = [a.title localizedCaseInsensitiveCompare:b.title]; return r != NSOrderedSame ? r : [a.key compare:b.key]; }];
 }
-- (void)fit { NSRect f = self.frame; f.size.height = MAX(self.enclosingScrollView.contentSize.height, 12 + 72.0 * MAX(1, gDevices.count)); f.size.width = self.enclosingScrollView.contentSize.width; self.frame = f; self.needsDisplay = YES; }
+- (void)fit { NSRect f = self.frame; f.size.height = MAX(self.enclosingScrollView.contentSize.height, 12 + 72.0 * MAX(1, shownDevices().count)); f.size.width = self.enclosingScrollView.contentSize.width; self.frame = f; self.needsDisplay = YES; }
 - (void)drawRect:(NSRect)dirty {
     [rgb(0x111111) set]; NSRectFill(self.bounds);
-    for (NSString *k in self.fx.allKeys) if (!gDevices[k]) [self.fx removeObjectForKey:k];       // forgotten keyboards
+    for (NSString *k in self.fx.allKeys) if (!findDevice(k)) [self.fx removeObjectForKey:k];       // forgotten keyboards
     NSArray<Device *> *ds = [self ranked]; CGFloat W = self.bounds.size.width, R = W - 24;
     NSColor *fg = rgb(0xF2F2F2), *mid = rgb(0xA8A8A8), *dim = rgb(0x777777), *acc = rgb(0xFF6A00);
     if (!ds.count) { self.moving = NO; txt(@"No keyboards yet. Type on one.", 24, 30, W - 48, [NSFont systemFontOfSize:13], mid, NSTextAlignmentLeft); return; }
@@ -649,7 +658,7 @@ static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test bui
             if (on && [NameFx moves:lv]) mv = YES;
         }
         txt(self.mode == 0 ? span(v) : numS(v), R - 130, y + 7, 130, [NSFont monospacedDigitSystemFontOfSize:16 weight:NSFontWeightRegular], v > 0 ? fg : dim, NSTextAlignmentRight);
-        NSString *sub = [NSString stringWithFormat:@"connected %@   ·   today %@   ·   30 days %@   ·   total %@%@", span(d.up), numS([d sumFrom:today]), numS([d sumFrom:d30]), numS([d sumFrom:0]), on ? @"" : @"   ·   not connected"];
+        NSString *sub = [NSString stringWithFormat:@"connected %@   ·   today %@   ·   30 days %@   ·   total %@%@", span(d.up), numS([d sumFrom:today]), numS([d sumFrom:d30]), numS([d sumFrom:0]), on ? @"" : d.elsewhere ? @"   ·   on another computer" : @"   ·   not connected"];
         txt(sub, 78, y + 31, R - 78, [NSFont systemFontOfSize:11], dim, NSTextAlignmentLeft);
         [rgb(0x2A2A2A) set]; [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(78, y + 54, R - 78, 4) xRadius:2 yRadius:2] fill];
         CGFloat bw = (R - 78) * v / (double)top; if (v > 0) { [(i == 1 ? acc : rgb(0x8A8A8A)) set]; [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(78, y + 54, MAX(4, bw), 4) xRadius:2 yRadius:2] fill]; }
@@ -660,10 +669,11 @@ static NSMutableDictionary<NSString *, NSNumber *> *gLab;            // test bui
 static NSWindow *gStatsWin; static StatsView *gStatsView; static NSTextField *gStatsSum; static BOOL gDemo;
 static void statsRefresh(void) {
     if (!gStatsWin.visible) return;
-    int on = 0; for (Device *d in gDevices.allValues) if (d.online || d.viaOnline) on++;
-    gStatsSum.stringValue = [NSString stringWithFormat:@"%lu keyboard%@  ·  %d connected", (unsigned long)gDevices.count, gDevices.count == 1 ? @"" : @"s", on];
+    int on = 0; NSArray<Device *> *all = shownDevices(); for (Device *d in all) if (d.online || d.viaOnline) on++;
+    gStatsSum.stringValue = [NSString stringWithFormat:@"%lu keyboard%@  ·  %d connected", (unsigned long)all.count, all.count == 1 ? @"" : @"s", on];
     [gStatsView fit];
 }
+void usageChanged(void) { statsRefresh(); usageRedraw(); }
 
 @interface App : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSStatusItem *item; @property NSTimer *timer;
@@ -676,7 +686,8 @@ static void statsRefresh(void) {
     gFxOn = ![gSettings[@"fx"] isEqualToString:@"0"];
 #ifdef TESTKEYS
     if ([self levelFrames]) return;
-    { NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments; NSUInteger at = [a indexOfObject:@"--usage-shots"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; usageShots(a[at + 1]); exit(0); } }
+    { NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments; NSUInteger at = [a indexOfObject:@"--usage-shots"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; usageShots(a[at + 1]); exit(0); }
+      at = [a indexOfObject:@"--account-test"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; accountTest(a[at + 1]); exit(0); } }
 #endif
     wordReset();
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--demo"]) {      // fake keyboards for screenshots
@@ -700,6 +711,7 @@ static void statsRefresh(void) {
     // start HID after launch
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gDemo) { [self openStats:nil]; return; }
+        accountStart(dataPath().stringByDeletingLastPathComponent);
         @try {
             if (!gSettings[@"count"].length) { BOOL any = NO; for (Device *d in gDevices.allValues) if (d.days.count) any = YES; gSettings[@"count"] = any ? @"1" : @"0"; gDirty = YES; }      // keep counting on upgrade
             gCount = [gSettings[@"count"] isEqualToString:@"1"];
@@ -729,15 +741,15 @@ static void statsRefresh(void) {
 static NSString *num(long long n) { return [NSNumberFormatter localizedStringFromNumber:@(n) numberStyle:NSNumberFormatterDecimalStyle]; }
 
 - (void)menuNeedsUpdate:(NSMenu *)m {
-    [m removeAllItems];
+    [m removeAllItems]; if (!gDemo) accountSyncIfOld();
     NSDate *now = NSDate.date; int today = dayNum(now), d7 = dayNum([now dateByAddingTimeInterval:-6 * 86400]), d30 = dayNum([now dateByAddingTimeInterval:-29 * 86400]);
-    NSArray<Device *> *ds = [gDevices.allValues sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) {
+    NSArray<Device *> *ds = [shownDevices() sortedArrayUsingComparator:^NSComparisonResult(Device *a, Device *b) {
         long long ua = a.up, ub = b.up; if (ua != ub) return ua > ub ? NSOrderedAscending : NSOrderedDescending;      // by time connected
         BOOL ao = a.online || a.viaOnline, bo = b.online || b.viaOnline; if (ao != bo) return ao ? NSOrderedAscending : NSOrderedDescending;
         long long x = [a sumFrom:d30], y = [b sumFrom:d30]; return x == y ? [a.key compare:b.key] : (x > y ? NSOrderedAscending : NSOrderedDescending); }];
     long long all30 = 0; for (Device *d in ds) all30 += [d sumFrom:d30];
     [self act:@"Statistics…" sel:@selector(openStats:) obj:nil in:m];
-    [self act:@"Usage by Period…" sel:@selector(openUsage:) obj:nil in:m]; [m addItem:NSMenuItem.separatorItem];
+    [self act:@"Usage by Period…" sel:@selector(openUsage:) obj:nil in:m]; if (!gDemo) accountMenu(m); [m addItem:NSMenuItem.separatorItem];
     if (gCount && !gHidOpen) [self act:@"⚠ Allow “Input Monitoring” for Mkeys…" sel:@selector(openPrivacy:) obj:@"Privacy_ListenEvent" in:m];
     if (!ds.count) [self line:@"No keyboards yet. Type on one." in:m];
     int rank = 0;
@@ -746,6 +758,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
         NSMenuItem *top = [m addItemWithTitle:[NSString stringWithFormat:@"%@ #%d  %@   %@   %@ today", on ? @"●" : @"○", rank, d.title, span(d.up), num([d sumFrom:today])] action:nil keyEquivalent:@""];
         NSMenu *s = [NSMenu new]; s.autoenablesItems = NO; top.submenu = s;
         NSMenuItem *ok = [self act:@"Open keymap" sel:@selector(openKeymap:) obj:d in:s]; ok.enabled = d.vid.length > 0;
+        if (d.elsewhere) { [self line:@"On another computer" in:s]; continue; }
         [self act:@"Rename…" sel:@selector(rename:) obj:d in:s];
         [self act:@"Details…" sel:@selector(openStats:) obj:nil in:s];      // figures live in the window, not the menu
         (void)s30; (void)d7; (void)all30;

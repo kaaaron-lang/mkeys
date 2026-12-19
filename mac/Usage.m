@@ -41,11 +41,11 @@ static NSString *Full(long long n) { NSNumberFormatter *f = [NSNumberFormatter n
 /* kept for the session, so the window opens as it was left */
 static BOOL gKeys = YES, gKeysSet; static NSString *gPreset = @"30d"; static NSDate *gFrom, *gTo, *gMonth, *gAnchor; static NSMutableSet<NSString *> *gSel;
 
-static long long Of(Device *d, int k) { return (gKeys ? d.days : d.secs)[@(k)].longLongValue; }
+static long long Of(Device *d, int k) { return gKeys ? [d keysOn:k] : [d secsOn:k]; }
 static BOOL Picked(Device *d) { return gSel.count == 0 || [gSel containsObject:d.key]; }
 static NSString *V(long long v) { return gKeys ? N(v) : Tm(v); }
 static NSDate *First(void) {
-    int m = INT_MAX; for (Device *d in gDevices.allValues) { for (NSNumber *k in d.days) m = MIN(m, k.intValue); for (NSNumber *k in d.secs) m = MIN(m, k.intValue); }
+    int m = INT_MAX; for (Device *d in shownDevices()) { for (NSNumber *k in d.days) m = MIN(m, k.intValue); for (NSNumber *k in d.secs) m = MIN(m, k.intValue); if (gAll) { for (NSNumber *k in d.odays) m = MIN(m, k.intValue); for (NSNumber *k in d.osecs) m = MIN(m, k.intValue); } }
     NSDate *f = m == INT_MAX ? nil : FromKey(m); return f ?: Day(NSDate.date);
 }
 
@@ -56,12 +56,12 @@ static NSDate *First(void) {
 @implementation USums @end
 static USums *Sum(void) {
     USums *s = [USums new]; s.per = [NSMutableDictionary dictionary]; s.used = [NSMutableArray array]; s.idle = [NSMutableArray array]; s.best = -1;
-    NSArray<Device *> *ds = gDevices.allValues; long long *per = calloc(ds.count + 1, sizeof(long long));
+    NSArray<Device *> *ds = shownDevices(); long long *per = calloc(ds.count + 1, sizeof(long long));
     int last = Key(gTo);
     for (NSDate *day = gFrom; Key(day) <= last; day = AddD(day, 1)) {
         s.days++; int k = Key(day); long long dv = 0;
         for (NSUInteger i = 0; i < ds.count; i++) {
-            Device *d = ds[i]; long long a = d.days[@(k)].longLongValue, b = d.secs[@(k)].longLongValue, v = gKeys ? a : b;
+            Device *d = ds[i]; long long a = [d keysOn:k], b = [d secsOn:k], v = gKeys ? a : b;
             per[i] += v; s.allTot += v; if (Picked(d)) { s.keys += a; s.secs += b; dv += v; }
         }
         if (dv > 0) s.act++; if (dv > s.best) { s.best = dv; s.bestDay = day; }
@@ -76,7 +76,7 @@ static USums *Sum(void) {
 static NSString *Range(void) { NSInteger n = [Cal() components:NSCalendarUnitDay fromDate:gFrom toDate:gTo options:0].day + 1; return Key(gFrom) == Key(gTo) ? DS(gFrom) : [NSString stringWithFormat:@"%@ – %@ · %ld days", DS(gFrom), DS(gTo), (long)n]; }
 static NSString *KbLabel(void) {
     if (gSel.count == 0) return @"All keyboards";
-    if (gSel.count == 1) { Device *d = gDevices[gSel.anyObject]; if (d) return d.title; }
+    if (gSel.count == 1) { Device *d = findDevice(gSel.anyObject); if (d) return d.title; }
     return [NSString stringWithFormat:@"%lu keyboards", (unsigned long)gSel.count];
 }
 static void Preset(NSString *p) {
@@ -183,7 +183,7 @@ static NSTextField *Field(NSString *ph) {
     if (self.pop.shown) { [self.pop close]; return; }
     NSRect kb = NSZeroRect; for (NSArray *h in self.hits) if ([h[1] isEqual:@"kb"]) kb = [h[0] rectValue];
     NSPopover *p = [NSPopover new]; p.behavior = NSPopoverBehaviorTransient; p.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    UPicker *v = [[UPicker alloc] initWithFrame:NSMakeRect(0, 0, 300, MIN(440, 56 + 30 + 30.0 * gDevices.count + 48))]; v.owner = self;
+    UPicker *v = [[UPicker alloc] initWithFrame:NSMakeRect(0, 0, 300, MIN(440, 56 + 30 + 30.0 * shownDevices().count + 48))]; v.owner = self;
     NSViewController *vc = [NSViewController new]; vc.view = v; p.contentViewController = vc; p.contentSize = v.frame.size;
     self.pop = p; [p showRelativeToRect:kb ofView:self preferredEdge:NSRectEdgeMaxY]; [v.window makeFirstResponder:v.q];
 }
@@ -263,7 +263,8 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
     NSDate *first = gMonth, *start = AddD(first, -Mon0(first)), *last = AddD(AddM(first, 1), -1);
     NSInteger span = [Cal() components:NSCalendarUnitDay fromDate:start toDate:last options:0].day + 1; int rows = (int)ceil(span / 7.0);
     CGFloat gy = top + 60, hintH = 24, ch = nar ? MIN(56, MAX(40, cw)) : MAX(40, MIN(56, floor((H - 20 - gy - hintH) / rows)));
-    long long mx = 1; for (NSDate *d = first; Key(d) <= Key(last) && Key(d) <= Key(today); d = AddD(d, 1)) { long long v = 0; for (Device *dv in gDevices.allValues) if (Picked(dv)) v += Of(dv, Key(d)); mx = MAX(mx, v); }
+    NSArray<Device *> *shown = shownDevices();
+    long long mx = 1; for (NSDate *d = first; Key(d) <= Key(last) && Key(d) <= Key(today); d = AddD(d, 1)) { long long v = 0; for (Device *dv in shown) if (Picked(dv)) v += Of(dv, Key(d)); mx = MAX(mx, v); }
     NSColor *band = Mix(BG, ACC, .13); int kf = Key(gFrom), kt = Key(gTo), kd = Key(today); NSInteger mon = [Cal() component:NSCalendarUnitMonth fromDate:gMonth];
     for (int i = 0; i < rows * 7; i++) {
         NSDate *d = AddD(start, i); int k = Key(d), col = i % 7, row = i / 7; BOOL out = [Cal() component:NSCalendarUnitMonth fromDate:d] != mon, fut = k > kd, inr = !out && k >= kf && k <= kt;
@@ -277,7 +278,7 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
             else { [[NSBezierPath bezierPathWithRoundedRect:b xRadius:12 yRadius:12] fill]; NSRectFill(l ? NSMakeRect(NSMidX(b), b.origin.y, b.size.width / 2, b.size.height) : NSMakeRect(b.origin.x, b.origin.y, b.size.width / 2, b.size.height)); }
         }
         if (out) { T([NSString stringWithFormat:@"%ld", (long)DOM(d)], NSMakeRect(c.origin.x + 12, c.origin.y + 10, cw, 16), F(11, NSFontWeightRegular), U(0x343434), NSTextAlignmentLeft); continue; }
-        NSRect sq = NSInsetRect(c, 5, 6); long long v = 0; if (!fut) for (Device *dv in gDevices.allValues) if (Picked(dv)) v += Of(dv, k);
+        NSRect sq = NSInsetRect(c, 5, 6); long long v = 0; if (!fut) for (Device *dv in shown) if (Picked(dv)) v += Of(dv, k);
         if (!fut) Fill(sq, 9, Heat(v, mx));
         if (k == kf || k == kt) Ring(sq, 9, U(ACC), 2);
         else if (k == kd) Ring(sq, 9, U(FG), 1.5);
@@ -351,7 +352,7 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
 /* the numbers of one day, by keyboard */
 - (void)tip:(NSDate *)day {
     int k = Key(day); NSMutableArray<NSArray *> *on = [NSMutableArray array];
-    for (Device *d in gDevices.allValues) { long long v = Of(d, k); if (v > 0 && Picked(d)) [on addObject:@[@(v), d.title]]; }
+    for (Device *d in shownDevices()) { long long v = Of(d, k); if (v > 0 && Picked(d)) [on addObject:@[@(v), d.title]]; }
     [on sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[0] compare:a[0]]; }];
     NSMutableArray<NSArray *> *lines = [NSMutableArray array];
     for (NSUInteger i = 0; i < on.count && i < 6; i++) [lines addObject:@[on[i][1], V([on[i][0] longLongValue])]];
@@ -377,7 +378,7 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
 - (instancetype)initWithFrame:(NSRect)r {
     if ((self = [super initWithFrame:r])) {
         _hits = [NSMutableArray array];
-        _q = Field([NSString stringWithFormat:@"Search %lu keyboards", (unsigned long)gDevices.count]); _q.frame = NSMakeRect(22, 17, r.size.width - 44, 18); _q.delegate = self; [self addSubview:_q];
+        _q = Field([NSString stringWithFormat:@"Search %lu keyboards", (unsigned long)shownDevices().count]); _q.frame = NSMakeRect(22, 17, r.size.width - 44, 18); _q.delegate = self; [self addSubview:_q];
     }
     return self;
 }
@@ -392,7 +393,7 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
     NSString *h = [self hitAt:[self convertPoint:e.locationInWindow fromView:nil]]; if (!h) return;
     if ([h isEqual:@"done"]) { [self.owner.pop close]; return; }
     if ([h isEqual:@"clear"]) [gSel removeAllObjects]; else if ([gSel containsObject:h]) [gSel removeObject:h]; else [gSel addObject:h];
-    if (gSel.count == gDevices.count) [gSel removeAllObjects];       // every keyboard ticked is the same as all
+    if (gSel.count == shownDevices().count) [gSel removeAllObjects];       // every keyboard ticked is the same as all
     self.owner.needsDisplay = YES; self.needsDisplay = YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -433,10 +434,11 @@ static NSColor *Heat(long long v, long long mx) { if (v <= 0) return U(0x1C1C1C)
 static void usageInit(void) {
     if (!gSel) gSel = [NSMutableSet set];
     if (!gFrom) { NSDate *t = Day(NSDate.date); gFrom = AddD(t, -29); gTo = t; gAnchor = t; gMonth = MonthOf(t); }
-    if (!gKeysSet) { gKeysSet = YES; BOOL any = NO; for (Device *d in gDevices.allValues) if (d.days.count) { any = YES; break; } gKeys = any; }   // nothing counted yet: start on time connected
-    [gSel filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *k, id b) { return gDevices[k] != nil; }]];      // forgotten keyboards
+    if (!gKeysSet) { gKeysSet = YES; BOOL any = NO; for (Device *d in shownDevices()) if ([d sumFrom:0] > 0) { any = YES; break; } gKeys = any; }   // nothing counted yet: start on time connected
+    [gSel filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *k, id b) { return findDevice(k) != nil; }]];      // forgotten keyboards
 }
 static NSWindow *gUsageWin;
+void usageRedraw(void) { if (gUsageWin.visible) { usageInit(); gUsageWin.contentView.needsDisplay = YES; } }
 void usageOpen(void) {
     usageInit();
     if (!gUsageWin) {
