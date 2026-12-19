@@ -2,7 +2,8 @@
 #import "Firmware.h"
 
 void logLine(NSString *t);
-static BOOL gOpen;
+static BOOL gOpen; static NSString *gTemp;
+static void finish(void) { gOpen = NO; if (gTemp) [NSFileManager.defaultManager removeItemAtPath:gTemp error:nil]; gTemp = nil; }
 
 static NSModalResponse show(NSString *t, NSString *i, NSArray<NSString *> *buttons) {
     NSAlert *a = [NSAlert new]; a.messageText = t; a.informativeText = i ?: @""; for (NSString *b in buttons) [a addButtonWithTitle:b];
@@ -66,7 +67,7 @@ static void work(NSString *title, NSArray *args, void (^ok)(GenRun *)) {
     GenPanel *p = [[GenPanel alloc] initWithTitle:title];
     p.run = gen(args, ^(NSString *s) { p.text.stringValue = [s stringByAppendingString:@"…"]; }, ^(GenRun *g) {
         [p.win close]; p.run = nil; if (g.done && !g.fail) { ok(g); return; }
-        gOpen = NO; if (!g.stopped) show(@"Vial firmware", g.fail ?: @"The build tools stopped.", @[@"OK"]); });
+        finish(); if (!g.stopped) show(@"Vial firmware", g.fail ?: @"The build tools stopped.", @[@"OK"]); });
 }
 
 #pragma mark - steps
@@ -79,29 +80,29 @@ static NSString *pick(NSString *msg, BOOL dirs, NSArray *types) {
 #pragma clang diagnostic pop
     [NSApp activateIgnoringOtherApps:YES]; return [o runModal] == NSModalResponseOK ? o.URL.path : nil;
 }
-static void build(Device *d, NSString *src, NSString *def, NSString *temp) {
+static void build(Device *d, NSString *src, NSString *def) {
     NSDateFormatter *f = [NSDateFormatter new]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.dateFormat = @"yyyy-MM-dd HHmmss";
     NSString *nm = [[d.title componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:"]] componentsJoinedByString:@"_"];
     NSString *out = [[[NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Mkeys firmware"] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %@", nm, [f stringFromDate:NSDate.date]]] copy];
     NSMutableArray *a = [@[@"build", [d.vid stringByAppendingString:d.pid].lowercaseString, src, out] mutableCopy]; if (def) [a addObject:def];
     work([@"Vial firmware — " stringByAppendingString:d.title], a, ^(GenRun *g) {
-        if (temp) [NSFileManager.defaultManager removeItemAtPath:temp error:nil]; gOpen = NO;
+        finish();
         BOOL small = [g.info[@"reduced"] isEqual:@YES];
-        if (show(@"The firmware is made", [NSString stringWithFormat:@"%@Not tested on a keyboard. A wrong file can stop a keyboard from working: keep the original firmware and know how to enter the bootloader. Nothing was flashed.", small ? @"Small chip: tap dance, combos, key overrides and QMK settings are left out.\n\n" : @""], @[@"Show in Finder", @"Close"]) == NSAlertFirstButtonReturn)
+        if (show(@"The firmware is made", [NSString stringWithFormat:@"%@Not tested on a keyboard. A wrong file can stop a keyboard from working: keep the original firmware and know how to enter the bootloader. Nothing was flashed.", small ? [NSString stringWithFormat:@"Small chip: tap dance, combos, key overrides and QMK settings are left out%@.\n\n", [g.info[@"layers"] isKindOfClass:NSNumber.class] ? [NSString stringWithFormat:@", %@ layers", g.info[@"layers"]] : @""] : @""], @[@"Show in Finder", @"Close"]) == NSAlertFirstButtonReturn)
             [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:out isDirectory:YES]]; });
 }
-static void askSource(Device *d, NSString *def, NSString *temp, NSString *defName) {
-    NSString *src = pick(@"QMK source: the keyboard's folder, a whole qmk_firmware folder, or a .zip of one", YES, @[@"zip"]); if (!src) { gOpen = NO; return; }
+static void askSource(Device *d, NSString *def, NSString *defName) {
+    NSString *src = pick(@"QMK source: the keyboard's folder, a whole qmk_firmware folder, or a .zip of one", YES, @[@"zip"]); if (!src) { finish(); return; }
     NSModalResponse r = show(@"Key positions", def ? [@"From mholic.com: " stringByAppendingString:defName] : @"No VIA definition is known. The key positions in the source are used.", @[@"Make Firmware", @"Choose VIA Definition…", @"Cancel"]);
-    if (r == NSAlertThirdButtonReturn) { gOpen = NO; return; }
-    if (r == NSAlertSecondButtonReturn) { def = pick(@"VIA definition of this keyboard", NO, @[@"json"]); if (!def) { gOpen = NO; return; } }
-    build(d, src, def, temp);
+    if (r == NSAlertThirdButtonReturn) { finish(); return; }
+    if (r == NSAlertSecondButtonReturn) { def = pick(@"VIA definition of this keyboard", NO, @[@"json"]); if (!def) { finish(); return; } }
+    build(d, src, def);
 }
 static void findDef(Device *d) {
     get([@"https://mholic.com/api/kb/defs/" stringByAppendingString:[d.vid stringByAppendingString:d.pid].lowercaseString], ^(id j) {
         NSDictionary *best = nil; if ([j isKindOfClass:NSDictionary.class] && [j[@"defs"] isKindOfClass:NSArray.class]) for (NSDictionary *x in j[@"defs"]) if ([x isKindOfClass:NSDictionary.class] && [x[@"def"] isKindOfClass:NSDictionary.class] && (!best || ([x[@"v"] isEqual:@"v3"] && ![best[@"v"] isEqual:@"v3"]))) best = x;
         NSString *f = nil, *n = @""; if (best) { f = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"mkeys-%@.json", NSUUID.UUID.UUIDString]]; if (![[NSJSONSerialization dataWithJSONObject:best[@"def"] options:0 error:nil] writeToFile:f atomically:YES]) f = nil; n = [best[@"name"] isKindOfClass:NSString.class] ? best[@"name"] : @""; }
-        askSource(d, f, f, n); });
+        gTemp = f; askSource(d, f, n); });
 }
 static void tools(Device *d) {
     if (![NSFileManager.defaultManager fileExistsAtPath:@"/Library/Developer/CommandLineTools/usr/bin/make"] && ![NSFileManager.defaultManager fileExistsAtPath:@"/Applications/Xcode.app"]) {

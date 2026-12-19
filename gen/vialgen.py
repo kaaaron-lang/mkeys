@@ -9,7 +9,7 @@
 QMK source contains makefiles and C code that run while building. The build therefore runs
 without network, without the user's files, and on a throw-away copy of the tree.
 Lines starting with "@" are for the program: "@step text", "@done file", "@fail reason"."""
-import sys, os, re, json, glob, shutil, subprocess, hashlib, platform, secrets, tempfile, urllib.request, zipfile, signal, threading, time
+import sys, os, re, json, glob, shutil, subprocess, hashlib, platform, secrets, tempfile, urllib.request, zipfile, signal, threading, time, fcntl
 
 MAC = sys.platform == 'darwin'
 ROOT = os.path.join(os.path.expanduser('~'), '.mkeys-build')
@@ -27,7 +27,7 @@ VERSION = '1'
 SLIM = 'QMK_SETTINGS = no\nTAP_DANCE_ENABLE = no\nCOMBO_ENABLE = no\nKEY_OVERRIDE_ENABLE = no\nCONSOLE_ENABLE = no\nCOMMAND_ENABLE = no\nLTO_ENABLE = yes\n'
 
 class Fail(Exception): pass
-CHILD = []
+CHILD, JOBS, HELD = [], [], []
 def watch():
     """--watch: the program holds our stdin open; when it goes away, so does the build"""
     def w():
@@ -37,7 +37,7 @@ def watch():
         for p in CHILD:
             try: os.killpg(p, signal.SIGKILL)
             except OSError: pass
-        for d in glob.glob(os.path.join(ROOT, 'job-*')): subprocess.run(['chmod', '-R', 'u+rwX', d], stderr=subprocess.DEVNULL); shutil.rmtree(d, ignore_errors=True)
+        for d in list(JOBS): subprocess.run(['chmod', '-R', 'u+rwX', d], stderr=subprocess.DEVNULL); shutil.rmtree(d, ignore_errors=True)
         os._exit(3)
     threading.Thread(target=w, daemon=True).start()
 def step(t): print('@step ' + t, flush=True)
@@ -48,6 +48,11 @@ def run(cmd, **k):
     return p.stdout
 
 # ---- build tools ----
+def lock(how):
+    """setup changes the shared tools, so nothing else may run then; builds may run side by side"""
+    os.makedirs(ROOT, exist_ok=True); f = open(os.path.join(ROOT, 'lock'), 'w'); HELD.append(f)
+    try: fcntl.flock(f, how | fcntl.LOCK_NB)
+    except OSError: raise Fail('Another Mkeys build or setup is running. Try again when it is done.')
 def ready():
     try: return open(os.path.join(ROOT, 'ready')).read() == VERSION
     except OSError: return False
@@ -69,6 +74,7 @@ def fetch(url, sha, to, name):
     except OSError as e: raise Fail('Download failed: %s (%s)' % (name, e))
     if h.hexdigest() != sha: os.remove(to); raise Fail('Download does not match its checksum: ' + name)
 def setup():
+    lock(fcntl.LOCK_EX)
     if ready(): return
     m = missing()
     if m: raise Fail('missing: ' + ', '.join(m))
@@ -81,6 +87,10 @@ def setup():
         run([sys.executable, '-c', 'import sys;sys.path.insert(0,sys.argv[3])\nimport zstandard,tarfile\nwith open(sys.argv[1],"rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as z, tarfile.open(fileobj=z,mode="r|") as t: t.extractall(sys.argv[2])', f, TOOLS, PY]); os.remove(f)
         if not MAC: d = os.path.join(ROOT, 'make.deb'); fetch(MAKE[h][0], MAKE[h][1], d, 'make'); run(['dpkg-deb', '-x', d, os.path.join(TOOLS, 'deb')]); os.remove(d)
         os.mkdir(os.path.join(TOOLS, 'ok'))
+    # git leaves lock files and half a repository when it is stopped: start again unless the last setup was finished
+    mark = os.path.join(ROOT, 'ready')
+    if os.path.exists(mark): os.remove(mark)
+    elif os.path.isdir(TREE): shutil.rmtree(TREE, ignore_errors=True)
     step('vial-qmk'); g = ['git', '-C', TREE, '-c', 'advice.detachedHead=false']
     if not os.path.isdir(os.path.join(TREE, '.git')): os.makedirs(TREE, exist_ok=True); run(['git', 'init', '-q', TREE]); run(g + ['remote', 'add', 'origin', 'https://github.com/vial-kb/vial-qmk'])
     run(g + ['fetch', '-q', '--depth', '1', 'origin', COMMIT]); run(g + ['checkout', '-q', '-f', 'FETCH_HEAD'])
@@ -127,13 +137,17 @@ def unpack(src, to):
 NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_-]*$')
 def find(top, want):
     """keyboard folders whose USB IDs are the wanted ones -> (folder that stands for keyboards/, path below it, info)"""
-    hit, seen = [], set(); n = 0
+    hit, seen = [], set(); n = 0; whole = None; a = os.path.abspath(top).split(os.sep)
+    if 'keyboards' in a:      # a folder inside a whole qmk_firmware: the folders above it belong to the keyboard too
+        k = os.sep.join(a[:len(a) - a[::-1].index('keyboards')])
+        if k != os.path.abspath(top) and os.path.isdir(os.path.join(os.path.dirname(k), 'quantum')): whole = k
     for d, sub, files in os.walk(top):
         sub[:] = sorted(x for x in sub if not os.path.islink(os.path.join(d, x)) and x not in ('keymaps', '.git', '.build', 'lib', 'node_modules')); n += 1
         if n > LIMIT_FILES: raise Fail('The folder is too large. Choose the keyboard\'s own folder.')
         if not {'keyboard.json', 'info.json', 'rules.mk', 'config.h'} & set(files): continue
         parts = os.path.relpath(d, top).replace(os.sep, '/').split('/')
-        if parts == ['.']: base, rel = os.path.dirname(os.path.abspath(top)), os.path.basename(os.path.abspath(top))
+        if whole: base, rel = whole, os.path.relpath(os.path.abspath(d), whole).replace(os.sep, '/')
+        elif parts == ['.']: base, rel = os.path.dirname(os.path.abspath(top)), os.path.basename(os.path.abspath(top))
         elif 'keyboards' in parts: i = len(parts) - 1 - parts[::-1].index('keyboards'); base, rel = os.path.join(top, *parts[:i + 1]), '/'.join(parts[i + 1:])
         elif os.path.exists(os.path.join(top, 'keymaps')) or {'keyboard.json', 'info.json', 'rules.mk', 'config.h'} & set(os.listdir(top)): base, rel = os.path.dirname(os.path.abspath(top)), '/'.join([os.path.basename(os.path.abspath(top))] + parts)
         else: base, rel = top, '/'.join(parts)
@@ -214,6 +228,12 @@ def fit(v, real):
     if not real or real == have: return False
     if real[0] < have[0] or real[1] < have[1]: raise Fail('The definition (%dx%d) does not fit the source (%dx%d).' % (have + real))
     v['matrix'] = {'rows': real[0], 'cols': real[1]}; return True
+def built_for(job, want):
+    """the USB IDs the compiler really used"""
+    for f in glob.glob(os.path.join(job, 'tree' if MAC else 'up', '.build', 'obj_*', 'src', 'info_config.h')):
+        if os.path.islink(f): continue
+        t = open(f, errors='replace').read(200000); m = [re.search(r'define[ \t]+%s[ \t]+(0x[0-9A-Fa-f]+|\d+)' % x, t) for x in ('VENDOR_ID', 'PRODUCT_ID')]
+        if all(m) and (num(m[0][1]), num(m[1][1])) != want: raise Fail('The source built for %04X:%04X, not for this keyboard.' % (num(m[0][1]), num(m[1][1])))
 def built_matrix(job):
     """the size the compiler really used"""
     for f in glob.glob(os.path.join(job, 'tree' if MAC else 'up', '.build', 'obj_*', 'src', 'info_config.h')):
@@ -251,6 +271,7 @@ os.execv(sys.argv[1], sys.argv[1:])
 INNER = r'''set -e
 R=$1 J=$2 T=$3; export HOME=$J/home
 mount -t overlay overlay -o "lowerdir=$R/vial-qmk,upperdir=$J/up,workdir=$J/work" "$J/tree"
+K=${T%%[/:]*}; mkdir -p "$J/tree/keyboards/$K"; mount --bind "$J/kb/$K" "$J/tree/keyboards/$K"
 B=$J/box; mkdir -p $B; mount -t tmpfs tmpfs $B; mkdir -p $B/{b,t,p,usr,etc,dev,proc,tmp,home}
 mount --rbind "$J/tree" $B/b; for d in tools:t py:p; do mount --bind "$R/${d%:*}" $B/${d#*:}; mount -o remount,bind,ro $B/${d#*:}; done
 mount --rbind /usr $B/usr; mount -o remount,bind,ro $B/usr
@@ -262,14 +283,14 @@ mkdir $B/old; cd $B; pivot_root . old; cd /; umount -l /old; rmdir /old
 cd /b; exec /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all env -i PATH=$(ls -d /t/qmk_toolchains*/bin):/t/bin:/p/bin:/usr/bin:/bin HOME=/home LANG=C.UTF-8 PYTHONPATH=/p QMK_HOME=/b SKIP_GIT=yes SKIP_VERSION=yes /usr/bin/python3 -I -c "$4" /t/deb/usr/bin/make "$T" -j"$(nproc)"
 '''
 PROFILE = '''(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "%(j)s") (subpath "/private/tmp/mkeys-none") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/fd/"))
-(deny file-read* (subpath "/Users") (subpath "/Volumes"))(allow file-read-metadata)(allow file-read* (subpath "%(j)s") (subpath "%(r)s"))(deny mach-lookup)(deny appleevent-send)(deny signal (target others))(deny process-info* (target others))'''
+(deny file-read*)(allow file-read-metadata)(allow file-read* (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library/Developer") (subpath "/Library/Apple") (subpath "/private/var/db") (subpath "/private/var/select") (subpath "/private/etc") (subpath "/dev") (subpath "%(x)s") (subpath "%(j)s") (subpath "%(r)s"))(deny mach-lookup)(deny appleevent-send)(deny signal (target others))(deny process-info* (target others))'''
 def make(job, target):
     if MAC:
         tree = os.path.join(job, 'tree'); r = os.path.realpath(ROOT); j = os.path.realpath(job); tc = glob.glob(os.path.join(r, 'tools', 'qmk_toolchains*', 'bin'))[0]
         tmp = os.path.join(j, 'tmp'); os.makedirs(tmp, exist_ok=True); dev = run(['xcode-select', '-p']).strip()
         real = subprocess.run(['xcrun', '-f', 'make'], stdout=subprocess.PIPE, text=True).stdout.strip() or '/usr/bin/make'
         env = {'PATH': ':'.join([tc, os.path.join(r, 'tools', 'bin'), os.path.join(r, 'py', 'bin'), os.path.dirname(real), '/usr/bin', '/bin', '/usr/sbin', '/sbin']), 'HOME': os.path.join(j, 'home'), 'TMPDIR': tmp, 'LANG': 'en_US.UTF-8', 'DEVELOPER_DIR': dev, 'QMK_HOME': os.path.join(j, 'tree'), 'PYTHONPATH': os.path.join(r, 'py'), 'SKIP_GIT': 'yes', 'SKIP_VERSION': 'yes'}
-        cmd = ['/usr/bin/sandbox-exec', '-p', PROFILE % {'j': j, 'r': r}, real, target, '-j%d' % (os.cpu_count() or 2)]
+        cmd = ['/usr/bin/sandbox-exec', '-p', PROFILE % {'j': j, 'r': r, 'x': os.path.realpath(dev[:-len('/Contents/Developer')] if dev.endswith('/Contents/Developer') else dev)}, real, target, '-j%d' % (os.cpu_count() or 2)]
     else:
         tree = os.path.join(job, 'up'); env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'}
         cmd = ['unshare', '--user', '--map-root-user', '--mount', '--net', '--ipc', '--uts', '--pid', '--fork', '--kill-child', '--propagation', 'private', 'bash', '-c', INNER, 'mk', ROOT, job, target, GUARD]
@@ -280,7 +301,8 @@ def make(job, target):
         p.wait()
     finally:
         signal.alarm(0); CHILD.clear()
-        if p.poll() is None: os.killpg(p.pid, signal.SIGKILL)
+        try: os.killpg(p.pid, signal.SIGKILL)      # anything the source left running
+        except OSError: pass
     fs = [f for e in ('uf2', 'bin', 'hex') for f in glob.glob(os.path.join(tree, '*.' + e)) if os.path.isfile(f) and not os.path.islink(f) and os.path.getsize(f) < 32 << 20]
     return p.returncode == 0 and fs, re.sub(r'\x1b\[[0-9;]*[mK]', '', log.decode('utf-8', 'replace'))
 def canbox():
@@ -290,13 +312,17 @@ def canbox():
 
 def build(idh, src, out, defn):
     if not re.match(r'^[0-9a-fA-F]{8}$', idh): raise Fail('bad id')
+    lock(fcntl.LOCK_SH)
     if not ready(): raise Fail('The build tools are not set up.')
     if not canbox(): raise Fail('This system cannot run the build closed off from your files, so it was not started.')
     for d in glob.glob(os.path.join(ROOT, 'job-*')):      # left by a crash
         if time.time() - os.path.getmtime(d) > 7200: subprocess.run(['chmod', '-R', 'u+rwX', d], stderr=subprocess.DEVNULL); shutil.rmtree(d, ignore_errors=True)
-    want = (int(idh[:4], 16), int(idh[4:], 16)); job = tempfile.mkdtemp(prefix='job-', dir=ROOT); logs = ''
+    want = (int(idh[:4], 16), int(idh[4:], 16)); job = tempfile.mkdtemp(prefix='job-', dir=ROOT); JOBS.append(job); logs = ''
     try:
-        step('Reading the source'); top = src; f = os.path.join(TOOLS, 'bin', 'dfu-suffix'); os.makedirs(os.path.dirname(f), exist_ok=True); open(f, 'w').write(SUFFIX); os.chmod(f, 0o700)
+        step('Reading the source'); top = src; f = os.path.join(TOOLS, 'bin', 'dfu-suffix'); os.makedirs(os.path.dirname(f), exist_ok=True)
+        if not os.path.exists(f) or open(f).read() != SUFFIX:
+            with open(f + '.%d' % os.getpid(), 'w') as o: o.write(SUFFIX)
+            os.chmod(o.name, 0o700); os.replace(o.name, f)
         if os.path.isfile(src):
             if not zipfile.is_zipfile(src): raise Fail('Choose a folder or a .zip file.')
             top = os.path.join(job, 'src'); unpack(src, top)
@@ -307,18 +333,19 @@ def build(idh, src, out, defn):
         if not hit:
             if seen: raise Fail('No keyboard with %04X:%04X in this source. It has: %s%s' % (want + (', '.join(sorted(seen)[:6]), ' …' if len(seen) > 6 else '')))
             raise Fail('No QMK keyboard in this source (no keyboard.json, info.json or config.h with USB IDs).')
-        hit.sort(key=lambda h: (not h[3], -h[1].count('/'))); base, rel, info, _ = hit[0]
-        same = [h for h in hit if h[3] and h[1].count('/') == rel.count('/')]
-        if len(same) > 1: print('several folders have these IDs: ' + ', '.join(h[1] for h in same), flush=True)
+        hit = [h for h in hit if h[3]] or hit; hit = [h for h in hit if not any(o[1].startswith(h[1] + '/') for o in hit)]
+        if len(hit) > 1: raise Fail('%d keyboards in this source have these IDs. Choose the folder of yours:  %s%s' % (len(hit), ',  '.join(h[1] for h in hit[:6]), ' …' if len(hit) > 6 else ''))
+        base, rel, info, _ = hit[0]
         print('keyboard folder: ' + rel, flush=True)
         to = safe(rel)
-        for x in ('up', 'work', 'tree', 'home'): os.makedirs(os.path.join(job, x), exist_ok=True)
+        for x in ('up', 'work', 'tree', 'home', 'kb'): os.makedirs(os.path.join(job, x), exist_ok=True)
         if MAC:
             step('Copying the tree'); shutil.rmtree(os.path.join(job, 'tree')); run(['cp', '-Rc', TREE, os.path.join(job, 'tree')]); kbs = os.path.join(job, 'tree', 'keyboards')
-        else: kbs = os.path.join(job, 'up', 'keyboards')
+            shutil.rmtree(os.path.join(kbs, to.split('/')[0]), ignore_errors=True)
+        else: kbs = os.path.join(job, 'kb')      # mounted over the tree's own folder of that name
+        # old names of other keyboards would send the build to one of those
+        al = os.path.join(job, 'tree' if MAC else 'up', 'data', 'mappings'); os.makedirs(al, exist_ok=True); open(os.path.join(al, 'keyboard_aliases.hjson'), 'w').write('{}\n')
         # the folders above the keyboard's are used by it as well (info.json, rules.mk, keymaps)
-        head, dst = to.split('/')[0], None
-        shutil.rmtree(os.path.join(kbs, head), ignore_errors=True)
         def skip(d, names): return [n for n in names if os.path.islink(os.path.join(d, n)) or n in ('.git', '.build')]
         p_from, p_to = base, kbs
         for a, b in zip(rel.split('/'), to.split('/')):
@@ -359,6 +386,7 @@ def build(idh, src, out, defn):
             rules = os.path.join(dst, 'rules.mk'); old = open(rules, errors='replace').read() if os.path.exists(rules) else ''
             open(rules, 'w').write(old + '\nVIA_ENABLE = yes\nVIAL_ENABLE = yes\n' + extra)
             step('Building' + (', smaller (%d)' % i if i else '')); ok, log = make(job, to + ':mkeys_vial'); logs += '=== %s %s %s\n%s\n' % (to, 'slim' if extra else 'full', layers or '', log[-200000:])
+            if ok: built_for(job, want)
             if ok and fit(v, built_matrix(job)):
                 print('matrix size corrected from the build', flush=True); json.dump(v, open(os.path.join(dst, 'vial.json'), 'w'), indent=1)
                 for f in ok: os.remove(f)
@@ -374,7 +402,7 @@ def build(idh, src, out, defn):
         print('@info ' + json.dumps(note), flush=True); print('@done ' + name, flush=True)
     finally:
         if not MAC: subprocess.run(['chmod', '-R', 'u+rwX', job], stderr=subprocess.DEVNULL)
-        (os.environ.get("KEEP") or shutil.rmtree(job, ignore_errors=True))
+        (os.environ.get("MKEYS_KEEP") or shutil.rmtree(job, ignore_errors=True))
 
 def main(a):
     if '--watch' in a: a.remove('--watch'); watch()
