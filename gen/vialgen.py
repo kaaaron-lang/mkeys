@@ -229,11 +229,15 @@ def fit(v, real):
     if real[0] < have[0] or real[1] < have[1]: raise Fail('The definition (%dx%d) does not fit the source (%dx%d).' % (have + real))
     v['matrix'] = {'rows': real[0], 'cols': real[1]}; return True
 def built_for(job, want):
-    """the USB IDs the compiler really used"""
+    """the USB IDs the compiler really used; not being able to tell is a failure"""
+    known = False
     for f in glob.glob(os.path.join(job, 'tree' if MAC else 'up', '.build', 'obj_*', 'src', 'info_config.h')):
         if os.path.islink(f): continue
         t = open(f, errors='replace').read(200000); m = [re.search(r'define[ \t]+%s[ \t]+(0x[0-9A-Fa-f]+|\d+)' % x, t) for x in ('VENDOR_ID', 'PRODUCT_ID')]
-        if all(m) and (num(m[0][1]), num(m[1][1])) != want: raise Fail('The source built for %04X:%04X, not for this keyboard.' % (num(m[0][1]), num(m[1][1])))
+        if not all(m): continue
+        known = True
+        if (num(m[0][1]), num(m[1][1])) != want: raise Fail('The source built for %04X:%04X, not for this keyboard.' % (num(m[0][1]), num(m[1][1])))
+    if not known: raise Fail('The USB IDs of the built firmware could not be checked, so it was not kept.')
 def built_matrix(job):
     """the size the compiler really used"""
     for f in glob.glob(os.path.join(job, 'tree' if MAC else 'up', '.build', 'obj_*', 'src', 'info_config.h')):
@@ -391,6 +395,7 @@ def build(idh, src, out, defn):
                 print('matrix size corrected from the build', flush=True); json.dump(v, open(os.path.join(dst, 'vial.json'), 'w'), indent=1)
                 for f in ok: os.remove(f)
                 ok, log = make(job, to + ':mkeys_vial'); logs += log[-200000:]
+                if ok: built_for(job, want)
             if ok or not re.search(r'too large|region .* overflowed|will not fit|more EEPROM than is available', log): break
         os.makedirs(out, exist_ok=True); open(os.path.join(out, 'build-log.txt'), 'w', encoding='utf-8').write(logs)
         if not ok:
