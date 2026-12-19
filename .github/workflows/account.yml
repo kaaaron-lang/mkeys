@@ -27,4 +27,4 @@ jobs:
           mac/Mkeys.app/Contents/MacOS/Mkeys --firm-test 00110011 "$PWD/test/board/shadow80" "$RUNNER_TEMP/out"; ls -la "$RUNNER_TEMP/out" ~/.mkeys-build; tail -15 "$RUNNER_TEMP/out/build-log.txt"; /usr/bin/python3 -V
       - run: |
           echo secret > ~/private.txt; cp -r test/board/shadow80 $RUNNER_TEMP/probe; cat test/probe.mk >> $RUNNER_TEMP/probe/rules.mk
-          KEEP=1 /usr/bin/python3 gen/vialgen.py build 00110011 $RUNNER_TEMP/probe $RUNNER_TEMP/out2 | tail -2; cat ~/.mkeys-build/job-*/tree/probe.txt; ls ~/x ~/.mkeys-build/vial-qmk/x /tmp/x
+          KEEP=1 /usr/bin/python3 gen/vialgen.py build 00110011 $RUNNER_TEMP/probe $RUNNER_TEMP/out2 | tail -2; cat ~/.mkeys-build/job-*/tree/probe.txt; ls ~/x ~/.mkeys-build/vial-qmk/x /tmp/x || true; osascript -e 'tell application "Finder" to get name of startup disk' || true
