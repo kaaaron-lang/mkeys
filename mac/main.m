@@ -27,6 +27,7 @@
 #import "Device.h"
 #import "Usage.h"
 #import "Account.h"
+#import "Firmware.h"
 
 void logLine(NSString *t); static void onException(NSException *e);
 
@@ -687,6 +688,7 @@ void usageChanged(void) { statsRefresh(); usageRedraw(); }
 #ifdef TESTKEYS
     if ([self levelFrames]) return;
     { NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments; NSUInteger at = [a indexOfObject:@"--usage-shots"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; usageShots(a[at + 1]); exit(0); }
+      at = [a indexOfObject:@"--firm-test"]; if (at != NSNotFound && at + 3 < a.count) { gNoSave = YES; firmwareTest(a[at + 1], a[at + 2], a[at + 3]); exit(0); }
       at = [a indexOfObject:@"--account-test"]; if (at != NSNotFound && at + 1 < a.count) { gNoSave = YES; accountTest(a[at + 1]); exit(0); } }
 #endif
     wordReset();
@@ -758,6 +760,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
         NSMenuItem *top = [m addItemWithTitle:[NSString stringWithFormat:@"%@ #%d  %@   %@   %@ today", on ? @"●" : @"○", rank, d.title, span(d.up), num([d sumFrom:today])] action:nil keyEquivalent:@""];
         NSMenu *s = [NSMenu new]; s.autoenablesItems = NO; top.submenu = s;
         NSMenuItem *ok = [self act:@"Open keymap" sel:@selector(openKeymap:) obj:d in:s]; ok.enabled = d.vid.length > 0;
+        NSMenuItem *vf = [self act:@"Vial Firmware…" sel:@selector(firmware:) obj:d in:s]; vf.enabled = d.vid.length > 0;
         if (d.elsewhere) { [self line:@"On another computer" in:s]; continue; }
         [self act:@"Rename…" sel:@selector(rename:) obj:d in:s];
         [self act:@"Details…" sel:@selector(openStats:) obj:nil in:s];      // figures live in the window, not the menu
@@ -825,6 +828,7 @@ static NSString *num(long long n) { return [NSNumberFormatter localizedStringFro
     if (app) [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:app configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
     else [NSWorkspace.sharedWorkspace openURL:url];
 }
+- (void)firmware:(NSMenuItem *)s { firmwareOpen(s.representedObject, ^{ [self openKeymap:s]; }); }
 - (void)rename:(NSMenuItem *)s {
     Device *d = s.representedObject;
     NSAlert *a = [NSAlert new]; a.messageText = @"Name this keyboard"; a.informativeText = [NSString stringWithFormat:@"%@  %@:%@", d.product, d.vid, d.pid];

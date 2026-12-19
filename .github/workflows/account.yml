@@ -17,3 +17,14 @@ jobs:
           grep -rl "mk1_" "$RUNNER_TEMP/at" ~/Library/Application\ Support/Mkeys 2>/dev/null && echo "TOKEN ON DISK" || echo "no token on disk"
       - uses: actions/upload-artifact@v4
         with: { name: account, path: "${{ runner.temp }}/at" }
+  firmware:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: MKEYS_DEFS=-DTESTKEYS bash mac/build.sh 2>&1 | grep -E "error|Firmware.m" || true
+      - run: |
+          mac/Mkeys.app/Contents/MacOS/Mkeys --firm-test 00110011 "$PWD/test/board/shadow80" "$RUNNER_TEMP/out"; ls -la "$RUNNER_TEMP/out" ~/.mkeys-build; tail -15 "$RUNNER_TEMP/out/build-log.txt"; /usr/bin/python3 -V
+      - run: |
+          echo secret > ~/private.txt; cp -r test/board/shadow80 $RUNNER_TEMP/probe; cat test/probe.mk >> $RUNNER_TEMP/probe/rules.mk
+          KEEP=1 /usr/bin/python3 gen/vialgen.py build 00110011 $RUNNER_TEMP/probe $RUNNER_TEMP/out2 | tail -2; cat ~/.mkeys-build/job-*/tree/probe.txt; ls ~/x ~/.mkeys-build/vial-qmk/x /tmp/x
