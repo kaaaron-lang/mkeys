@@ -7,7 +7,8 @@
 #import <unistd.h>
 
 void capsOff(void) {
-    io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
+    // MACH_PORT_NULL = default port; kIOMainPortDefault needs macOS 12
+    io_service_t sv = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kIOHIDSystemClass));
     if (!sv) return;
     io_connect_t c = 0;
     if (IOServiceOpen(sv, mach_task_self(), kIOHIDParamConnectType, &c) == KERN_SUCCESS) {
