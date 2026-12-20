@@ -1,0 +1,32 @@
+name: update
+on: { workflow_dispatch: { inputs: { from: { description: "pretend version", default: "1.0.0" } } } }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: signing identity
+        env:
+          P12: ${{ secrets.SIGN_P12 }}
+          PW: ${{ secrets.SIGN_PW }}
+        run: |
+          KC=$RUNNER_TEMP/sign.keychain-db; KP=$(uuidgen)
+          echo "$P12" | base64 -D > $RUNNER_TEMP/s.p12
+          security create-keychain -p "$KP" $KC; security set-keychain-settings -lut 3600 $KC; security unlock-keychain -p "$KP" $KC
+          security import $RUNNER_TEMP/s.p12 -k $KC -P "$PW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" $KC >/dev/null
+          security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
+          rm $RUNNER_TEMP/s.p12
+          echo "SIGN_ID=Mkeys Signing" >> $GITHUB_ENV
+      - run: MKEYS_DEFS=-DTESTKEYS bash mac/build.sh
+      - name: update from the latest release
+        timeout-minutes: 5
+        run: |
+          A=$RUNNER_TEMP/apps; mkdir -p $A; ditto mac/Mkeys.app $A/Mkeys.app
+          MKEYS_FAKE_VER=${{ inputs.from }} MKEYS_UPDATE_AUTO=1 $A/Mkeys.app/Contents/MacOS/Mkeys &
+          for i in $(seq 1 90); do sleep 2; grep -q "started .* from $A/Mkeys.app" ~/Library/Logs/Mkeys.log && [ $(grep -c "started .* from $A/Mkeys.app" ~/Library/Logs/Mkeys.log) -ge 2 ] && break; done
+          sleep 3; cat ~/Library/Logs/Mkeys.log
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" $A/Mkeys.app/Contents/Info.plist
+          codesign --verify --deep --strict $A/Mkeys.app && codesign -d -r- $A/Mkeys.app 2>&1 | tail -1
+          ls -la $A; pkill -x Mkeys || true

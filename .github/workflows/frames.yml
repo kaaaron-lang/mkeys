@@ -1,0 +1,13 @@
+name: frames
+on: { workflow_dispatch: { inputs: { lab: { description: "MKEYS_LAB", default: "" }, n: { description: "frames", default: "90" } } } }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: MKEYS_DEFS=-DTESTKEYS bash mac/build.sh
+      - timeout-minutes: 6
+        run: MKEYS_LAB="${{ inputs.lab }}" mac/Mkeys.app/Contents/MacOS/Mkeys --levels-frames "$RUNNER_TEMP/fr" ${{ inputs.n }}; cat "$RUNNER_TEMP/fr/result.txt"; tail -20 ~/Library/Logs/Mkeys.log
+      - uses: actions/upload-artifact@v4
+        with: { name: frames, path: "${{ runner.temp }}/fr" }
